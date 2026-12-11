@@ -1,0 +1,145 @@
+{% load static %}<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0b120c">
+<title>The Forest 3D — Infinite LAN Survival</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌲</text></svg>">
+<link rel="stylesheet" href="{% static 'game/css/style.css' %}">
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="vignette"></div>
+<div id="crosshair" class="hidden"></div>
+<div id="prompt" class="hidden"></div>
+<div id="lockHint" class="hidden">🖱️ Кликните, чтобы вернуться в игру</div>
+<div id="connBanner" class="hidden">📡 Нет связи с сервером… переподключение</div>
+<div id="toasts"></div>
+
+<div id="hud" class="hidden">
+  <div id="barsBox">
+    <div class="bar hp"><span class="ico">❤️</span><div class="track"><div class="fill" id="barHp"></div></div><span class="num" id="hpNum"></span></div>
+    <div class="bar hunger"><span class="ico">🍖</span><div class="track"><div class="fill" id="barHunger"></div></div><span class="num" id="hungerNum"></span></div>
+    <div class="bar stam"><span class="ico">⚡</span><div class="track"><div class="fill" id="barStam"></div></div><span class="num" id="stamNum"></span></div>
+    <div id="armorInfo">🛡️ нет</div>
+  </div>
+  <div id="dayBox">
+    <div id="dayText"></div>
+    <div id="nightRow"><span id="nightCount"></span><div class="track"><div class="fill" id="nightFill"></div></div></div>
+  </div>
+  <div id="topRight">
+    <canvas id="minimap" width="144" height="144"></canvas>
+    <div id="teamList"></div>
+    <div id="netInfo"><span id="ping">— мс</span><button id="flashBtn" title="Фонарик (F)">🔦</button><button id="muteBtn" title="Звук">🔊</button><button id="helpBtn" title="Помощь">?</button></div>
+  </div>
+  <div id="bottomBar">
+    <div id="invBar"></div>
+    <div id="actionBar">
+      <div id="weaponBar"></div>
+      <button id="eatBtn" title="Съесть лучшее (Q)">🍽️<i>Q</i></button>
+      <button id="healBtn" title="Лечиться (H)">🩹<i>H</i></button>
+      <button id="craftBtn" title="Крафт (C)">⚒️<i>C</i></button>
+      <button id="buildBtn" title="Стройка (B)">🏗️<i>B</i></button>
+    </div>
+  </div>
+  <div id="hints">WASD — движение · Shift — бег · Ctrl — присед · Space — прыжок · ЛКМ — удар · E — действие · F — фонарик · G/V — бросок · B — стройка · C — крафт</div>
+  <div id="mobileControls">
+    <div id="joyZone"><div id="joyBase"><div id="joyKnob"></div></div></div>
+    <div id="mobileBtns">
+      <button id="btnAttack">⚔️</button>
+      <button id="btnInteract">✋</button>
+      <button id="btnJump">⤴️</button>
+      <button id="btnEat">🍽️</button>
+    </div>
+  </div>
+</div>
+
+<div id="chat" class="hidden">
+  <div id="chatLog"></div>
+  <form id="chatForm" autocomplete="off">
+    <input id="chatInput" maxlength="200" placeholder="Enter — написать…">
+    <button type="submit">➤</button>
+  </form>
+</div>
+
+<div id="craftPanel" class="panel hidden">
+  <div class="panelHead"><b>⚒️ Крафт</b><button class="closeBtn" data-close="craftPanel">✕</button></div>
+  <div id="craftRows" class="panelScroll"></div>
+  <div class="panelFoot">🛠️ = нужен верстак рядом · 🔥 = нужен костёр. Смола 🫠 — с сосен, шкуры 🟤 — с животных.</div>
+</div>
+<div id="buildPanel" class="panel hidden">
+  <div class="panelHead"><b>🏗️ Строительство</b><button class="closeBtn" data-close="buildPanel">✕</button></div>
+  <div id="buildCards" class="panelScroll"></div>
+  <div class="panelFoot">Выберите постройку, наведите на землю, ЛКМ — поставить. Выход: B / ПКМ / Esc / кнопка.</div>
+</div>
+<div id="buildHint" class="hidden"></div>
+
+<div id="joinScreen" class="screen">
+  <div class="card joinCard">
+    <div class="logo">🌲 THE FOREST 3D</div>
+    <div class="sub">БЕСКОНЕЧНЫЙ МИР · LAN CO-OP · от первого лица</div>
+    <form id="joinForm">
+      <input id="nickInput" maxlength="20" placeholder="Ваш ник" autocomplete="off">
+      <button id="joinBtn" type="submit">▶ Играть</button>
+    </form>
+    <div id="joinError"></div>
+    <details>
+      <summary>Как играть</summary>
+      <p>Бесконечный остров: рубите сосны и берёзы, добывайте камень, собирайте волокна/ягоды, охотьтесь на кроликов и оленей. Крафтите 18 рецептов (топоры, копьё, лук, факел, броня, коктейли, бомбы), стройте 11 построек (частокол, ворота, костёр, укрытие, сушилка, грядка, ловушки, верстак). Ночью племя охотится. Переживите <b>7 ночей</b>.</p>
+      <p>Кликните по экрану для захвата мыши. Друзья: <b>http://IP-хоста:8000</b>.</p>
+    </details>
+  </div>
+</div>
+
+<div id="lobbyScreen" class="screen hidden">
+  <div class="card">
+    <div class="logo small">🏕️ Лагерь выживших</div>
+    <div id="lobbyCount"></div>
+    <ul id="lobbyPlayers"></ul>
+    <button id="startBtn">▶ Начать вылазку</button>
+    <div id="lobbyWait" class="hidden">Хост готовит вылазку…</div>
+    <div class="lobbyHint">После старта кликните по экрану для захвата мыши. Space — прыжок, Ctrl — присед.</div>
+  </div>
+</div>
+
+<div id="deathOverlay" class="overlay hidden">
+  <div class="deathCard">
+    <div class="big">💀 Вы погибли</div>
+    <p>Возрождение на рассвете <span id="deathTimer"></span></p>
+    <p class="dim">Рядом с укрытием ⛺ — возрождение там. Половина дерева/камня теряется.</p>
+  </div>
+</div>
+
+<div id="finishOverlay" class="overlay hidden">
+  <div class="card finishCard">
+    <div id="finishTitle" class="big"></div>
+    <div id="finishStats"></div>
+    <table id="finishTable"><thead><tr><th>Выживший</th><th>Убийств</th><th>Собрано</th></tr></thead><tbody></tbody></table>
+    <button id="restartBtn">🔄 Новая вылазка</button>
+    <div id="finishWait" class="hidden">Хост может запустить новую игру…</div>
+  </div>
+</div>
+
+<div id="helpModal" class="overlay hidden">
+  <div class="card helpCard">
+    <div class="panelHead"><b>📖 Справка выжившего</b><button class="closeBtn" data-close="helpModal">✕</button></div>
+    <div class="helpBody">
+      <h4>Управление</h4>
+      <p>Клик — захват мыши. WASD — движение, Shift — бег, Ctrl — присед, Space — прыжок, мышь — обзор, ЛКМ — удар, E/ПКМ — действие, Q — еда, H — лечение, F — фонарик, G — коктейль, V — бомба, 1–7 — оружие, C — крафт, B — стройка (выход: B/ПКМ/Esc/кнопка), Enter — чат, Esc — отмена.</p>
+      <h4>Ресурсы</h4>
+      <p>Сосна: дерево+смола. Берёза: дерево+волокно. Камень/валун: камень. Куст: ягоды+волокно. Папоротник: волокно. Валежник: дерево+палки. Ящик у самолёта: ткань+верёвка. Кости: кость. Животные: мясо+шкура.</p>
+      <h4>Крафт (C)</h4>
+      <p>Палки, верёвка, ткань, кожа, бинт, аптечка, каменный топор, топор🛠️, дубина, копьё, лук🛠️, стрелы, факел, коктейль🛠️, бомба🛠️, тканевая🛠️/костяная🛠️ броня, похлёбка🔥. Верстак открывает продвинутые рецепты.</p>
+      <h4>Постройки (B)</h4>
+      <p>Частокол, баррикада, ворота (E открыть), шипы, костёр, факел-столб, укрытие (точка возрождения), сушилка (мясо→вяленое), грядка (ягоды), ловушка, верстак.</p>
+      <h4>Победа</h4>
+      <p>Переживите 7 ночей. Все погибли — поражение. Павшие возрождаются на рассвете (у укрытия, если построено).</p>
+    </div>
+  </div>
+</div>
+
+<noscript><div class="screen"><div class="card">Нужен JavaScript 🙂</div></div></noscript>
+<script type="module" src="{% static 'game/js/main.js' %}"></script>
+</body>
+</html>
