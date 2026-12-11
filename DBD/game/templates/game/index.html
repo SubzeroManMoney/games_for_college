@@ -223,19 +223,25 @@ let reconnectDelay = 1000;
 let pointerLocked = false;
 
 function connect() {
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    // Закрываем старый сокет и снимаем обработчики, чтобы не плодить цепочки реконнектов
+    if (ws) {
+        ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+        try { ws.close(); } catch (e) {}
+        ws = null;
+    }
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${proto}//${location.host}/ws/game/${roomId}/`);
     ws.onopen = () => {
         console.log('WS connected');
         reconnectDelay = 1000;
-        if (myId) {
-            send({type: 'rejoin', player_id: myId});
-        }
+        if (myId) send({type: 'rejoin', player_id: myId});
+        else if (myNick) send({type: 'join', nick: myNick});
     };
     ws.onmessage = (e) => handleServerMessage(JSON.parse(e.data));
     ws.onclose = () => {
         showBanner('Соединение потеряно. Переподключение...');
-        setTimeout(connect, reconnectDelay);
+        reconnectTimer = setTimeout(connect, reconnectDelay);
         reconnectDelay = Math.min(reconnectDelay * 2, 10000);
     };
     ws.onerror = (e) => console.error('WS error', e);
@@ -265,6 +271,9 @@ const keys = {};
 let mouseMovement = {x: 0, y: 0};
 let clock;
 let isAttacking = false;
+let loopStarted = false;
+let reconnectTimer = null;
+let lobbyTimer = null;
 
 function initThree() {
     scene = new THREE.Scene();
@@ -438,7 +447,7 @@ function createCharacterMesh(color, isKiller) {
 
     // Тело
     const body = new THREE.Mesh(
-        new THREE.CapsuleGeometry(radius, height - radius*2, 4, 8),
+        new THREE.CylinderGeometry(radius, radius, height - radius, 12),
         new THREE.MeshLambertMaterial({color: color})
     );
     body.position.y = height / 2;
@@ -827,12 +836,11 @@ function showLobby() {
         for (const p of snapshot.players) {
             const div = document.createElement('div');
             div.className = 'player-row';
-            if (p.id === snapshot.host_id) div.classList.add('host');
-            if (p.id === snapshot.killer_id) div.classList.add('killer');
+            if (p.is_host) div.classList.add('host');
+            if (p.is_killer_role) div.classList.add('killer');
             div.innerHTML = `
                 <span>${p.nick}${p.is_me ? ' (Вы)' : ''}</span>
-                <span>${p.id === snapshot.host_id ? '👑 ХОСТ' : ''}
-                      ${p.id === snapshot.killer_id ? '💀 УБИЙЦА' : ''}</span>
+                <span>${p.is_host ? '👑 ХОСТ' : ''} ${p.is_killer_role ? '💀 УБИЙЦА' : ''}</span>
             `;
             list.appendChild(div);
         }
@@ -840,10 +848,11 @@ function showLobby() {
         const isHost = snapshot.host_id === myId;
         document.getElementById('killerPickerBtn').style.display = isHost ? 'block' : 'none';
         document.getElementById('startBtn').style.display = isHost ? 'block' : 'none';
-        document.getElementById('startBtn').disabled = snapshot.players.length < 2 || snapshot.killer_id !== undefined;
+        document.getElementById('startBtn').disabled = snapshot.players.length < 2;
     };
 
-    setInterval(update, 500);
+    if (lobbyTimer) clearInterval(lobbyTimer);
+    lobbyTimer = setInterval(update, 500);
 }
 
 function openKillerPicker() {
@@ -852,7 +861,7 @@ function openKillerPicker() {
     sel.innerHTML = '';
     for (const p of snapshot.players) {
         const opt = document.createElement('option');
-        opt.value = p.id;
+        opt.value = p.slot;
         opt.textContent = p.nick;
         sel.appendChild(opt);
     }
@@ -860,12 +869,12 @@ function openKillerPicker() {
 
 function confirmKiller() {
     const sel = document.getElementById('killerSelect');
-    send({type: 'select_killer', killer_id: sel.value});
+    send({type: 'select_killer', killer_slot: parseInt(sel.value, 10)});
     document.getElementById('killerPickerScreen').classList.add('hidden');
 }
 
 function randomKiller() {
-    send({type: 'select_killer', killer_id: null});
+    send({type: 'select_killer', killer_slot: null});
     document.getElementById('killerPickerScreen').classList.add('hidden');
 }
 
@@ -1398,19 +1407,15 @@ function updateInteractionPrompt() {
 //  ГЛАВНЫЕ ФУНКЦИИ
 // =============================================================================
 function joinGame() {
+    if (myNick) return;  // защита от повторных кликов
     const nick = document.getElementById('nickInput').value.trim() || 'Игрок';
-    const room = document.getElementById('roomInput').value.trim() || 'lobby';
+    let room = document.getElementById('roomInput').value.trim()
+        .replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'lobby';
     roomId = room;
     myNick = nick;
-
     initThree();
     connect();
-
-    ws.addEventListener('open', () => {
-        send({type: 'join', nick: nick});
-    }, {once: true});
-
-    gameLoop();
+    if (!loopStarted) { loopStarted = true; gameLoop(); }
 }
 
 function startGame() {

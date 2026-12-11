@@ -6,7 +6,7 @@ from .game_engine import engine
 
 class GameConsumer(AsyncWebsocketConsumer):
     async def connect(self):
-        self.room_id = self.scope['url_route']['kwargs']['room_id']
+        self.room_id = self.scope['url_route']['kwargs'].get('room_id') or 'lobby'
         self.room_group_name = f'game_{self.room_id}'
         self.player_id = None
 
@@ -66,8 +66,7 @@ class GameConsumer(AsyncWebsocketConsumer):
 
         elif msg_type == 'select_killer':
             if self.player_id:
-                killer_id = data.get('killer_id')  # None = random
-                await engine.set_killer(self.room_id, self.player_id, killer_id)
+                await engine.set_killer(self.room_id, self.player_id, data.get('killer_slot'))
 
         elif msg_type == 'ping':
             await self.send(text_data=json.dumps({'type': 'pong'}))

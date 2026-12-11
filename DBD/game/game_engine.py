@@ -115,7 +115,7 @@ class GameRoom:
     prep_end_time: float = 0.0
     exit_gates_open: bool = False
     version: int = 0
-    channel_layer = None
+    channel_layer: object = None
     group_name: str = ''
     running: bool = False
 
@@ -126,10 +126,17 @@ class GameRoom:
 class GameEngine:
     def __init__(self):
         self.rooms: Dict[str, GameRoom] = {}
-        self._lock = asyncio.Lock()
+        self._lock = None  # создаётся лениво, уже внутри работающего event loop
+
+    def _get_lock(self) -> asyncio.Lock:
+        # Python 3.9: asyncio.Lock() нельзя создавать вне event loop,
+        # поэтому создаём при первом обращении из корутины.
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        return self._lock
 
     async def ensure_running(self, room_id: str, channel_layer, group_name: str):
-        async with self._lock:
+        async with self._get_lock():
             if room_id not in self.rooms:
                 self.rooms[room_id] = GameRoom(
                     id=room_id,
@@ -144,7 +151,7 @@ class GameEngine:
                 asyncio.create_task(self._game_loop(room_id))
 
     async def join_player(self, room_id: str, player_id: str, nick: str, channel_name: str):
-        async with self._lock:
+        async with self._get_lock():
             room = self.rooms.get(room_id)
             if not room:
                 return None
@@ -155,6 +162,10 @@ class GameEngine:
 
             p = Player(id=player_id, nick=nick, channel_name=channel_name, team='spectator', last_seen=time.time())
             room.players[player_id] = p
+            # Перезапускаем игровой цикл, если он остановился (пустая комната)
+            if not room.running:
+                room.running = True
+                asyncio.create_task(self._game_loop(room_id))
             if room.host_id is None:
                 room.host_id = player_id
 
@@ -163,7 +174,7 @@ class GameEngine:
             return self._build_snapshot(room, player_id)
 
     async def rejoin_player(self, room_id: str, player_id: str, channel_name: str):
-        async with self._lock:
+        async with self._get_lock():
             room = self.rooms.get(room_id)
             if not room or player_id not in room.players:
                 return None
@@ -175,7 +186,7 @@ class GameEngine:
             return self._build_snapshot(room, player_id)
 
     async def disconnect_player(self, room_id: str, player_id: str):
-        async with self._lock:
+        async with self._get_lock():
             room = self.rooms.get(room_id)
             if not room or player_id not in room.players:
                 return
@@ -189,19 +200,17 @@ class GameEngine:
                 room.running = False
                 del self.rooms[room_id]
 
-    async def set_killer(self, room_id: str, requester_id: str, killer_id: Optional[str]):
-        async with self._lock:
+    async def set_killer(self, room_id: str, requester_id: str, killer_slot):
+        async with self._get_lock():
             room = self.rooms.get(room_id)
-            if not room:
-                return
-            if room.host_id != requester_id:
-                return
-            if room.status != 'waiting':
+            if not room or room.host_id != requester_id or room.status != 'waiting':
                 return
 
-            if killer_id is None or killer_id not in room.players:
-                # Случайный выбор
-                killer_id = random.choice(list(room.players.keys()))
+            pids = list(room.players.keys())
+            if isinstance(killer_slot, int) and 0 <= killer_slot < len(pids):
+                killer_id = pids[killer_slot]
+            else:
+                killer_id = random.choice(pids)  # рандом
 
             # Назначаем роли
             for pid, p in room.players.items():
@@ -224,7 +233,7 @@ class GameEngine:
             })
 
     async def start_game(self, room_id: str, requester_id: str):
-        async with self._lock:
+        async with self._get_lock():
             room = self.rooms.get(room_id)
             if not room or room.host_id != requester_id:
                 return
@@ -272,7 +281,7 @@ class GameEngine:
             await self._broadcast_state(room)
 
     async def handle_input(self, room_id: str, player_id: str, inp: dict):
-        async with self._lock:
+        async with self._get_lock():
             room = self.rooms.get(room_id)
             if not room or player_id not in room.players:
                 return
@@ -387,7 +396,7 @@ class GameEngine:
 
     async def _resolve_attack(self, room_id: str, killer_id: str, hit_time: float):
         await asyncio.sleep(max(0, hit_time - time.time()))
-        async with self._lock:
+        async with self._get_lock():
             room = self.rooms.get(room_id)
             if not room or killer_id not in room.players:
                 return
@@ -498,7 +507,7 @@ class GameEngine:
                         return
 
     async def handle_skill_check(self, room_id: str, player_id: str, hit: bool):
-        async with self._lock:
+        async with self._get_lock():
             room = self.rooms.get(room_id)
             if not room or player_id not in room.players:
                 return
@@ -638,7 +647,7 @@ class GameEngine:
             return
 
         while room.running:
-            async with self._lock:
+            async with self._get_lock():
                 await self._tick(room)
             await asyncio.sleep(0.05)  # 20 тиков/сек
 
@@ -772,7 +781,7 @@ class GameEngine:
         now = time.time()
 
         players_data = []
-        for pid, p in room.players.items():
+        for i, (pid, p) in enumerate(room.players.items()):
             if p.is_dead or p.is_escaped:
                 players_data.append({
                     'id': pid if pid == my_id else None,
@@ -781,6 +790,9 @@ class GameEngine:
                     'is_me': pid == my_id,
                     'dead': True,
                     'escaped': p.is_escaped,
+                    'slot': i,
+                    'is_host': pid == room.host_id,
+                    'is_killer_role': pid == room.killer_id,
                 })
                 continue
 
