@@ -1,85 +1,80 @@
+# game/consumers.py
 import json
+import time
 import uuid
+
 from channels.generic.websocket import AsyncWebsocketConsumer
-from .game_engine import engine
+
+from .engine import engine
 
 
 class GameConsumer(AsyncWebsocketConsumer):
     async def connect(self):
-        self.room_id = self.scope['url_route']['kwargs'].get('room_id') or 'lobby'
-        self.room_group_name = f'game_{self.room_id}'
-        self.player_id = None
-
-        await self.channel_layer.group_add(self.room_group_name, self.channel_name)
+        self.room = self.scope['url_route']['kwargs'].get('room') or 'boloto'
+        self.group = f'morok_{self.room}'
+        self.pid = None
+        await self.channel_layer.group_add(self.group, self.channel_name)
         await self.accept()
+        await engine.attach(self.room, self.channel_layer, self.group)
 
-        # Запускаем игровой движок если ещё не запущен
-        await engine.ensure_running(self.room_id, self.channel_layer, self.room_group_name)
+    async def disconnect(self, code):
+        if self.pid:
+            await engine.detach(self.room, self.pid)
+        await self.channel_layer.group_discard(self.group, self.channel_name)
 
-    async def disconnect(self, close_code):
-        if self.player_id:
-            await engine.disconnect_player(self.room_id, self.player_id)
-        await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
-
-    async def receive(self, text_data):
+    async def receive(self, text_data=None, bytes_data=None):
         try:
-            data = json.loads(text_data)
-        except json.JSONDecodeError:
+            msg = json.loads(text_data or '{}')
+        except (ValueError, TypeError):
+            return
+        kind = msg.get('type')
+
+        if kind == 'join':
+            nick = (msg.get('nick') or 'Странник').strip()[:18] or 'Странник'
+            pid = str(uuid.uuid4())
+            snap, err = await engine.join(self.room, pid, nick, self.channel_name)
+            if err:
+                await self.send(json.dumps({'type': 'join_error', 'error': err}))
+                return
+            self.pid = pid
+            await self.send(json.dumps({'type': 'joined', 'player_id': pid, 'snapshot': snap}))
+
+        elif kind == 'rejoin':
+            pid = msg.get('player_id')
+            snap = await engine.rejoin(self.room, pid, self.channel_name)
+            if snap is None:
+                await self.send(json.dumps({'type': 'rejoin_failed'}))
+                return
+            self.pid = pid
+            await self.send(json.dumps({'type': 'joined', 'player_id': pid, 'snapshot': snap}))
+
+        elif not self.pid:
             return
 
-        msg_type = data.get('type')
+        elif kind == 'input':
+            await engine.apply_input(self.room, self.pid, msg.get('input') or {})
+        elif kind == 'skill':
+            await engine.skill_press(self.room, self.pid, msg.get('t'))
+        elif kind == 'start':
+            await engine.start(self.room, self.pid)
+        elif kind == 'rematch':
+            await engine.rematch(self.room, self.pid)
+        elif kind == 'pick_killer':
+            await engine.pick_killer(self.room, self.pid, msg.get('slot'))
+        elif kind == 'pick_item':
+            await engine.pick_item(self.room, self.pid, msg.get('item'))
+        elif kind == 'pick_monster':
+            await engine.pick_monster(self.room, self.pid, msg.get('monster'))
+        elif kind == 'difficulty':
+            await engine.set_difficulty(self.room, self.pid, msg.get('value'))
+        elif kind == 'dev':
+            await engine.dev(self.room, self.pid, msg.get('action'))
+        elif kind == 'ping':
+            await engine.touch(self.room, self.pid)
+            await self.send(json.dumps({'type': 'pong', 't': time.time(), 'echo': msg.get('t')}))
 
-        if msg_type == 'join':
-            nick = (data.get('nick') or 'Игрок').strip()[:20] or 'Игрок'
-            self.player_id = str(uuid.uuid4())
-            state = await engine.join_player(self.room_id, self.player_id, nick, self.channel_name)
-            await self.send(text_data=json.dumps({
-                'type': 'joined',
-                'player_id': self.player_id,
-                'state': state,
-            }))
-
-        elif msg_type == 'rejoin':
-            pid = data.get('player_id')
-            state = await engine.rejoin_player(self.room_id, pid, self.channel_name)
-            if state:
-                self.player_id = pid
-                await self.send(text_data=json.dumps({
-                    'type': 'joined',
-                    'player_id': pid,
-                    'state': state,
-                }))
-            else:
-                await self.send(text_data=json.dumps({'type': 'rejoin_failed'}))
-
-        elif msg_type == 'input':
-            if self.player_id:
-                await engine.handle_input(self.room_id, self.player_id, data.get('input', {}))
-
-        elif msg_type == 'skill_check':
-            if self.player_id:
-                await engine.handle_skill_check(self.room_id, self.player_id, data.get('hit', False))
-
-        elif msg_type == 'start_game':
-            if self.player_id:
-                await engine.start_game(self.room_id, self.player_id)
-
-        elif msg_type == 'select_killer':
-            if self.player_id:
-                await engine.set_killer(self.room_id, self.player_id, data.get('killer_slot'))
-
-        elif msg_type == 'ping':
-            await self.send(text_data=json.dumps({'type': 'pong'}))
-
-    # ---- Group broadcast handlers ----
     async def game_state(self, event):
-        await self.send(text_data=json.dumps(event['data']))
+        await self.send(json.dumps(event['data']))
 
-    async def skill_check(self, event):
-        await self.send(text_data=json.dumps(event['data']))
-
-    async def sound_event(self, event):
-        await self.send(text_data=json.dumps(event['data']))
-
-    async def game_event(self, event):
-        await self.send(text_data=json.dumps(event['data']))
+    async def game_sound(self, event):
+        await self.send(json.dumps(event['data']))

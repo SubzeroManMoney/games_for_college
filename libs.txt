@@ -1,13 +1,25 @@
-ЛИНУКС
+ЛИНУКС:
 python3 -m venv venv
 source venv/bin/activate
 
-ВИНДА
+ВИНДА:
 py -m venv venv
 .\venv\Scripts\activate
 
-БИЛИОТЕКИ
+БИЛИОТЕКИ:
 pip install django
 pip install channels
 pip install channels-redis
 pip install daphne
+
+УЗНАТЬ АЙПИ:
+ip -4 addr show | grep inet
+ipconfig
+
+ГИТХАБ:
+unset SSH_ASKPASS
+git config --global http.postBuffer 524288000
+git push -u origin main
+
+ЗАПУСК:
+python manage.py runserver 0.0.0.0:8000
