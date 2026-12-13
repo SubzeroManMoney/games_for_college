@@ -38,8 +38,9 @@ class GameConsumer(AsyncWebsocketConsumer):
                 return
             self.pid = pid
             await self.send(json.dumps({'type': 'joined', 'player_id': pid, 'snapshot': snap}))
+            return
 
-        elif kind == 'rejoin':
+        if kind == 'rejoin':
             pid = msg.get('player_id')
             snap = await engine.rejoin(self.room, pid, self.channel_name)
             if snap is None:
@@ -47,14 +48,15 @@ class GameConsumer(AsyncWebsocketConsumer):
                 return
             self.pid = pid
             await self.send(json.dumps({'type': 'joined', 'player_id': pid, 'snapshot': snap}))
-
-        elif not self.pid:
             return
 
-        elif kind == 'input':
+        if not self.pid:
+            return
+
+        if kind == 'input':
             await engine.apply_input(self.room, self.pid, msg.get('input') or {})
         elif kind == 'skill':
-            await engine.skill_press(self.room, self.pid, msg.get('t'))
+            await engine.skill_verdict(self.room, self.pid, msg.get('result'))
         elif kind == 'start':
             await engine.start(self.room, self.pid)
         elif kind == 'rematch':
@@ -68,7 +70,7 @@ class GameConsumer(AsyncWebsocketConsumer):
         elif kind == 'difficulty':
             await engine.set_difficulty(self.room, self.pid, msg.get('value'))
         elif kind == 'dev':
-            await engine.dev(self.room, self.pid, msg.get('action'))
+            await engine.dev(self.room, self.pid, msg.get('action'), msg.get('value'))
         elif kind == 'ping':
             await engine.touch(self.room, self.pid)
             await self.send(json.dumps({'type': 'pong', 't': time.time(), 'echo': msg.get('t')}))

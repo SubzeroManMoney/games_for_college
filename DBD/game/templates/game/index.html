@@ -12,32 +12,19 @@
 
 <canvas id="stage"></canvas>
 
-<!-- ══ atmosphere layers ══ -->
 <div id="gradeDark" class="layer"></div>
 <div id="gradeTerror" class="layer"></div>
-<div id="gradeGrain" class="layer"></div>
-<div id="gradeBlind" class="layer"></div>
 <div id="gradeCaught" class="layer"><span>КАПКАН</span></div>
 <div id="gradeLocker" class="layer"><span>E — ВЫЙТИ</span></div>
 <div id="gradeHit" class="layer"></div>
+<div id="gradeFlash" class="layer"></div>
+<div id="gradeBlind" class="layer"></div>
 
-<!-- ══ top control strip (essentials only) ══ -->
-<header id="strip" hidden>
-  <button id="btnSound" class="chip" data-on="true">Звук: вкл</button>
-  <label class="chip slider">ЧУВСТВ.<input id="rngSens" type="range" min="0.35" max="2.4" step="0.05" value="1"></label>
-  <select id="selQuality" class="chip">
-    <option value="high">Графика: высокая</option>
-    <option value="mid">Графика: средняя</option>
-    <option value="low">Графика: низкая</option>
-  </select>
-  <button id="btnLock" class="chip">Захват мыши</button>
-  <button id="btnFull" class="chip">Во весь экран</button>
-</header>
-
+<button id="btnSound" class="soundchip" data-on="true" hidden>Звук: вкл</button>
 <div id="meter" hidden></div>
 <div id="blood" hidden></div>
+<div id="loadBar" hidden><i></i><span></span></div>
 
-<!-- ══ lobby ══ -->
 <section id="scLobby" class="screen">
   <div class="sigil" aria-hidden="true">
     <svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" fill="none" stroke="currentColor" stroke-width="1" opacity=".35"/>
@@ -65,11 +52,12 @@
     <div class="diffs" id="diffRow"></div>
   </div>
 
-  <p class="fine">Роль монстра скрыта до самого начала. На отсчёте монстр выбирает обличье,
-    странники — снаряд. Окна и паллеты перелезаются только клавишей <b>E</b>.</p>
+  <div class="row"><button id="btnSettings" class="seal ghost">НАСТРОЙКИ</button></div>
+  <p class="fine">Графика подбирается сама под ваше железо и держит плавность: свет, тени, лучи и отражения
+    остаются на любом уровне. Клик по обзору захватывает мышь, <b>ESC</b> открывает панель,
+    <b>«Продолжить»</b> всегда её закрывает. Проверки видны всегда и отвечают клавишей <b>SPACE</b>.</p>
 </section>
 
-<!-- ══ preparation ══ -->
 <section id="scPrep" class="screen" hidden>
   <h2 class="prepTitle">ОТСЧЁТ</h2>
   <div id="prepClock">22</div>
@@ -78,53 +66,78 @@
   <div id="prepKeys" class="card keys"></div>
 </section>
 
-<!-- ══ in-trial HUD ══ -->
 <div id="objective" hidden>
   <span id="objText">ГЕНЕРАТОРЫ</span>
   <span id="objPips" class="pips"></span>
   <span id="objHex" class="tag hex" hidden>ПРОКЛЯТИЕ</span>
   <span id="objCollapse" class="tag doom" hidden></span>
 </div>
-
 <div id="squad" hidden></div>
-<div id="kit" hidden></div>
-
+<div id="kit" hidden>
+  <div id="hookPips" class="hooks"></div>
+  <div class="kitRow"><div id="itemSlot"></div><div id="perksSurvivor" class="perks"></div></div>
+  <div id="statusRow" class="statusRow"></div>
+</div>
+<div id="perksKiller" class="perks right" hidden></div>
 <div id="action" hidden>
   <div id="chanBar"><i id="chanFill"></i></div>
   <div id="actionLine"><span class="keymouse"></span><span id="actionText"></span></div>
 </div>
-
-<div id="skill" hidden>
-  <canvas id="skillCv" width="360" height="360"></canvas>
-  <div id="skillTip">SPACE</div>
-</div>
-
 <div id="plate" hidden><b></b><i></i></div>
 <div id="pings"></div>
 <div id="pulse"></div>
 <div id="reticle" hidden></div>
 <div id="toast" hidden></div>
 <div id="log"></div>
-<div id="hint" hidden>Клик или <b>L</b> — захват мыши. Осмотр работает и без захвата.</div>
+<div id="hint" hidden>ЛКМ — захват мыши · перетаскивание — осмотр · ESC — меню</div>
+<div id="devBadge" hidden></div>
 
-<!-- ══ host sandbox ══ -->
-<button id="devTab" hidden>ПЕСОЧНИЦА</button>
-<div id="devBox" hidden>
-  <h4>ПЕСОЧНИЦА ХОСТА</h4>
-  <button data-dev="gen">Дочинить генератор</button>
-  <button data-dev="power">Запитать ворота</button>
-  <button data-dev="heal">Вылечить всех</button>
-  <button data-dev="skill">Проверка себе</button>
-  <button data-dev="pallets_down">Уронить паллеты</button>
-  <button data-dev="pallets_up">Поднять паллеты</button>
-  <button data-dev="hatch">Открыть люк</button>
-  <button data-dev="cleanse">Снять проклятие</button>
-  <button data-dev="gate_tp">К воротам</button>
-  <button data-dev="stun">Оглушить себя</button>
-  <div id="devInfo"></div>
+<div id="skill" hidden>
+  <canvas id="skillCv" width="360" height="360"></canvas>
+  <div id="skillTip">SPACE / ЛКМ</div>
 </div>
 
-<!-- ══ picker ══ -->
+<div id="scrim" hidden></div>
+<aside id="panelSettings" class="sidePanel" hidden>
+  <header><h2>ПАУЗА · НАСТРОЙКИ</h2><button id="setResume" class="seal">ПРОДОЛЖИТЬ</button></header>
+  <p class="panelNote" id="lockNote">Мышь свободна. «Продолжить» закрывает меню; обзор — перетаскиванием или захватом.</p>
+  <div class="setGrid">
+    <label class="setRow"><span>Звук</span><button id="setSound" class="chip" data-on="true">вкл</button></label>
+    <label class="setRow"><span>Чувствительность</span>
+      <span class="setCtl"><input id="setSens" type="range" min="0.35" max="2.4" step="0.05" value="1"><b id="setSensVal">1.00</b></span></label>
+    <label class="setRow"><span>Графика</span>
+      <select id="setQuality">
+        <option value="auto">Авто · по железу и FPS</option>
+        <option value="ultra">Ультра</option>
+        <option value="high">Высокая</option>
+        <option value="medium">Средняя</option>
+        <option value="low">Низкая</option>
+        <option value="potato">Картошка</option>
+      </select></label>
+    <label class="setRow"><span>Кинематографичность</span>
+      <span class="setCtl"><input id="setFx" type="range" min="0" max="1.6" step="0.05" value="1"><b id="setFxVal">1.00</b></span></label>
+    <label class="setRow"><span>Экспозиция</span>
+      <span class="setCtl"><input id="setExp" type="range" min="0.6" max="1.8" step="0.02" value="1.06"><b id="setExpVal">1.06</b></span></label>
+    <label class="setRow"><span>Фонарь странника</span><button id="setLantern" class="chip" data-on="true">вкл</button></label>
+    <label class="setRow"><span>Полный экран</span><button id="setFull" class="chip">переключить</button></label>
+  </div>
+  <div class="setKeys card keys" id="setKeys"></div>
+  <div class="row">
+    <button id="setDev" class="seal ghost" hidden>ПЕСОЧНИЦА ХОСТА</button>
+    <button id="setLeave" class="seal ghost">ПОКИНУТЬ БОЛОТО</button>
+  </div>
+  <button id="setStudio" class="quietLink">Ателье моделей — свои FBX и текстуры</button>
+</aside>
+
+<aside id="panelDev" class="sidePanel dev" hidden>
+  <header><h2>ПЕСОЧНИЦА ХОСТА</h2><button id="devClose" class="seal ghost">ЗАКРЫТЬ</button></header>
+  <div id="devToggles" class="devToggles"></div>
+  <label class="setRow"><span>Скорость перемещения</span>
+    <span class="setCtl"><input id="devSpeed" type="range" min="0.25" max="4" step="0.05" value="1"><b id="devSpeedVal">1.00</b></span></label>
+  <div id="devGroups" class="devGroups"></div>
+  <div id="devTelemetry" class="devTelemetry"></div>
+</aside>
+
 <section id="scPick" class="screen" hidden>
   <h2>Кто станет монстром</h2>
   <div class="card pick">
@@ -135,7 +148,84 @@
   </div>
 </section>
 
-<!-- ══ verdict ══ -->
+<section id="scStudio" class="screen studio" hidden>
+  <div class="studioHead">
+    <h2>АТЕЛЬЕ МОДЕЛЕЙ</h2>
+    <div class="row">
+      <button id="studioReload" class="seal ghost">Перечитать папки</button>
+      <button id="studioApply" class="seal">Применить к сцене</button>
+      <button id="studioClose" class="seal ghost">Назад</button>
+    </div>
+  </div>
+  <div class="studioBody">
+    <nav class="studioTabs">
+      <button data-tab="status" class="on">Состояние</button>
+      <button data-tab="folders">Папки</button>
+      <button data-tab="manual">Как подготовить</button>
+      <button data-tab="config">entity.json</button>
+    </nav>
+    <div class="studioPane" id="paneStatus"></div>
+    <div class="studioPane" id="paneFolders" hidden></div>
+    <div class="studioPane" id="paneManual" hidden>
+      <h3>1 · Куда класть файлы</h3>
+      <p>Папка <code>assets/</code> рядом с <code>manage.py</code>. Имена подпапок — из таблицы «Состояние».</p>
+<pre><code>assets/
+  models/
+    survivor/
+      model.fbx
+      anim/idle.fbx walk.fbx run.fbx repair.fbx vault.fbx hit.fbx crawl.fbx
+      entity.json
+    monster_morok/ monster_kapkan/ monster_kolotun/
+    generator/ pallet/ locker/ chest/ totem/ hook/ hatch/ gate/
+    tree/ rock/ grave/ fence/ wall/ ground/ trap/ window/
+  textures/
+    ground.jpg ground_normal.jpg ground_rough.jpg
+    wall.jpg wall_normal.jpg
+    generator.jpg generator_emissive.jpg
+</code></pre>
+      <h3>2 · Форматы</h3>
+      <ul>
+        <li><b>.glb / .gltf</b> — лучший выбор: текстуры и клипы внутри файла.</li>
+        <li><b>.fbx</b> — бинарный 7.x, со скилетом и анимациями.</li>
+        <li><b>.obj</b> — статичный реквизит.</li>
+      </ul>
+      <h3>3 · Blender</h3>
+      <ol>
+        <li>Основание на <code>Z = 0</code>, взгляд в <code>-Y</code>, <code>Ctrl+A → All Transforms</code>.</li>
+        <li>Метры: человек ≈ 1.8, монстр ≈ 2.4, генератор ≈ 1.7. Иначе правьте <code>height</code>.</li>
+        <li>FBX: <code>FBX All</code>, <code>-Z Forward</code>, <code>Y Up</code>, <code>Armature</code>+<code>Mesh</code>, без <code>Leaf Bones</code>.</li>
+        <li>Бюджет: персонаж до 25k треугольников, реквизит до 6k — так игра летает даже на слабом железе.</li>
+      </ol>
+      <h3>4 · Mixamo</h3>
+      <ol>
+        <li>Модель — <code>FBX Binary</code> + <code>With Skin</code>.</li>
+        <li>Анимации — <code>Without Skin</code>, <code>In Place</code>, в <code>anim/</code>.</li>
+        <li>Имя файла содержит ключ: <code>idle</code>, <code>walk</code>, <code>run</code>, <code>attack</code>, <code>vault</code>…</li>
+      </ol>
+      <h3>5 · Текстуры</h3>
+      <p><code>&lt;ключ&gt;.jpg</code> — цвет, <code>_normal</code>, <code>_rough</code>, <code>_metal</code>, <code>_emissive</code>.
+        Ключ = имя папки модели; земля и стены — <code>ground</code>, <code>wall</code>.</p>
+      <p class="warn">Кэш отключён: правьте файлы и жмите «Перечитать папки», затем «Применить к сцене».</p>
+    </div>
+    <div class="studioPane" id="paneConfig" hidden>
+      <h3>entity.json</h3>
+<pre><code>{
+  "height": 1.85,
+  "yaw": 180,
+  "offset": [0, 0, 0],
+  "ground": true,
+  "textures": { "base": "survivor", "normal": "survivor_normal", "rough": "survivor_rough" },
+  "tint": "#5b7186",
+  "clips": { "idle": "Armature|Idle", "run": "Armature|Running" },
+  "animFiles": { "walk": "anim/Walking.fbx" },
+  "speed": { "run": 1.15 },
+  "loop": { "attack": false, "hit": false, "vault": false }
+}</code></pre>
+      <p class="warn">Кости модели и анимаций должны совпадать, иначе клип не привяжется.</p>
+    </div>
+  </div>
+</section>
+
 <section id="scOver" class="screen" hidden>
   <h1 id="verdict">ИТОГ</h1>
   <div class="hr"></div>
