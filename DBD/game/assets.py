@@ -1,13 +1,9 @@
 # game/assets.py
-"""Scans drop-in asset folders and describes what the client may load.
+"""Сканер папок с моделями и хранение браузерных трансформов.
 
-Two roots are merged, project-level `assets/` wins over the app's static copy:
-    <project>/assets/...
-    game/static/game/assets/...
-Everything is optional; missing pieces fall back to procedural stand-ins.
-
-`overrides.json` stores browser-made transforms (rotation, scale, offset, tint,
-shadows) so a model can be fixed without touching the source file.
+overrides.json теперь хранит не только поворот/размер, но и переназначение
+клипов на игровые состояния, поправки поз по состояниям, вид от первого лица
+и точку, где монстр держит выжившего.
 """
 import json
 import mimetypes
@@ -28,7 +24,11 @@ ENTITIES = (
     'wall', 'ground', 'trap', 'lantern_post', 'shrine', 'cart', 'stump',
     'reed_clump', 'barrel', 'crate', 'bones',
 )
-
+GAME_STATES = (
+    'idle', 'walk', 'run', 'crouch', 'crawl', 'attack', 'lunge', 'hit', 'down',
+    'death', 'vault', 'interact', 'repair', 'heal', 'carry', 'carried',
+    'hooked', 'stun', 'power', 'working', 'done', 'open',
+)
 ANIM_ALIASES = {
     'idle': ('idle', 'stand', 'breathing', 'ожидание'),
     'walk': ('walk', 'walking', 'ходьба'),
@@ -53,8 +53,8 @@ ANIM_ALIASES = {
     'done': ('done', 'complete', 'finished', 'готово'),
     'open': ('open', 'открытие'),
 }
-
 HEX = re.compile(r'^#[0-9a-fA-F]{6}$')
+KEY_RE = re.compile(r'[^A-Za-z0-9_\-]')
 
 
 def roots():
@@ -90,11 +90,37 @@ def _num(v, lo, hi, default=0.):
     return max(lo, min(hi, f))
 
 
+def blank_fp():
+    return {'x': 0., 'y': -.55, 'z': -.9, 'pitch': 0., 'yaw': 0., 'roll': 0.,
+            'scale': 1., 'spread': 1., 'bob': 1., 'sway': 1.}
+
+
+def blank_carry():
+    return {'ox': 0., 'oy': 1.35, 'oz': -.35, 'pitch': 78., 'yaw': 0., 'roll': 0.}
+
+
+def blank_pose():
+    return {'ox': 0., 'oy': 0., 'oz': 0., 'pitch': 0., 'yaw': 0., 'roll': 0., 'scale': 1.}
+
+
+def _pose(raw):
+    if not isinstance(raw, dict):
+        return None
+    p = {'ox': round(_num(raw.get('ox'), -8, 8, 0.), 3),
+         'oy': round(_num(raw.get('oy'), -8, 8, 0.), 3),
+         'oz': round(_num(raw.get('oz'), -8, 8, 0.), 3),
+         'pitch': round(_num(raw.get('pitch'), -180, 180, 0.), 2),
+         'yaw': round(_num(raw.get('yaw'), -180, 180, 0.), 2),
+         'roll': round(_num(raw.get('roll'), -180, 180, 0.), 2),
+         'scale': round(_num(raw.get('scale', 1), .2, 3, 1.), 3)}
+    return None if p == blank_pose() else p
+
+
 def clean_override(raw):
     if not isinstance(raw, dict):
         return None
     tint = str(raw.get('tint') or '')
-    return {
+    out = {
         'yaw': round(_num(raw.get('yaw'), -360, 360, 0.), 2),
         'pitch': round(_num(raw.get('pitch'), -360, 360, 0.), 2),
         'roll': round(_num(raw.get('roll'), -360, 360, 0.), 2),
@@ -106,13 +132,55 @@ def clean_override(raw):
         'shadow': bool(raw.get('shadow', True)),
         'tint': tint if HEX.match(tint) else '',
     }
+    clips = {}
+    for st, name in (raw.get('clips') or {}).items():
+        if st in GAME_STATES and isinstance(name, str) and name.strip():
+            clips[st] = name.strip()[:120]
+    if clips:
+        out['clips'] = clips
+    poses = {}
+    for st, p in (raw.get('poses') or {}).items():
+        if st in GAME_STATES:
+            cleaned = _pose(p)
+            if cleaned:
+                poses[st] = cleaned
+    if poses:
+        out['poses'] = poses
+    fp_raw = raw.get('fp')
+    if isinstance(fp_raw, dict):
+        fp = {'x': round(_num(fp_raw.get('x'), -4, 4, 0.), 3),
+              'y': round(_num(fp_raw.get('y', -.55), -6, 4, -.55), 3),
+              'z': round(_num(fp_raw.get('z', -.9), -6, 2, -.9), 3),
+              'pitch': round(_num(fp_raw.get('pitch'), -180, 180, 0.), 2),
+              'yaw': round(_num(fp_raw.get('yaw'), -180, 180, 0.), 2),
+              'roll': round(_num(fp_raw.get('roll'), -180, 180, 0.), 2),
+              'scale': round(_num(fp_raw.get('scale', 1), .05, 6, 1.), 3),
+              'spread': round(_num(fp_raw.get('spread', 1), 0, 3, 1.), 3),
+              'bob': round(_num(fp_raw.get('bob', 1), 0, 3, 1.), 3),
+              'sway': round(_num(fp_raw.get('sway', 1), 0, 3, 1.), 3)}
+        if fp != blank_fp():
+            out['fp'] = fp
+    carry_raw = raw.get('carry')
+    if isinstance(carry_raw, dict):
+        carry = {'ox': round(_num(carry_raw.get('ox'), -4, 4, 0.), 3),
+                 'oy': round(_num(carry_raw.get('oy', 1.35), -2, 5, 1.35), 3),
+                 'oz': round(_num(carry_raw.get('oz', -.35), -4, 4, -.35), 3),
+                 'pitch': round(_num(carry_raw.get('pitch', 78), -180, 180, 78.), 2),
+                 'yaw': round(_num(carry_raw.get('yaw'), -180, 180, 0.), 2),
+                 'roll': round(_num(carry_raw.get('roll'), -180, 180, 0.), 2)}
+        if carry != blank_carry():
+            out['carry'] = carry
+    return out
 
 
 def is_default(o):
-    return (not o or (abs(o['yaw']) < 1e-6 and abs(o['pitch']) < 1e-6 and abs(o['roll']) < 1e-6
-                      and abs(o['scale'] - 1) < 1e-6 and abs(o['ox']) < 1e-6
-                      and abs(o['oy']) < 1e-6 and abs(o['oz']) < 1e-6
-                      and o['ground'] and o['shadow'] and not o['tint']))
+    if not o:
+        return True
+    base = (abs(o['yaw']) < 1e-6 and abs(o['pitch']) < 1e-6 and abs(o['roll']) < 1e-6
+            and abs(o['scale'] - 1) < 1e-6 and abs(o['ox']) < 1e-6
+            and abs(o['oy']) < 1e-6 and abs(o['oz']) < 1e-6
+            and o['ground'] and o['shadow'] and not o['tint'])
+    return base and not o.get('clips') and not o.get('poses') and not o.get('fp') and not o.get('carry')
 
 
 def load_overrides():
@@ -127,7 +195,7 @@ def load_overrides():
         if isinstance(data, dict):
             out = {}
             for k, v in data.items():
-                key = re.sub(r'[^A-Za-z0-9_\-]', '', str(k))[:48]
+                key = KEY_RE.sub('', str(k))[:48]
                 cleaned = clean_override(v)
                 if key and cleaned and not is_default(cleaned):
                     out[key] = cleaned
@@ -136,7 +204,7 @@ def load_overrides():
 
 
 def save_override(entity, raw):
-    key = re.sub(r'[^A-Za-z0-9_\-]', '', str(entity or ''))[:48]
+    key = KEY_RE.sub('', str(entity or ''))[:48]
     if not key:
         return None, 'не указано имя модели'
     data = load_overrides()
@@ -215,13 +283,11 @@ def scan():
                 if f.suffix.lower() in TEX_EXT:
                     textures[f.stem.lower()] = url + f.relative_to(root).as_posix()
     return {
-        'entities': entities,
-        'textures': textures,
-        'known': list(ENTITIES),
-        'aliases': ANIM_ALIASES,
+        'entities': entities, 'textures': textures, 'known': list(ENTITIES),
+        'states': list(GAME_STATES), 'aliases': ANIM_ALIASES,
         'roots': [str(r) for r, _ in roots()],
-        'overrides': load_overrides(),
-        'writable': write_root() is not None,
+        'overrides': load_overrides(), 'writable': write_root() is not None,
+        'defaults': {'fp': blank_fp(), 'carry': blank_carry(), 'pose': blank_pose()},
     }
 
 
@@ -248,8 +314,7 @@ def folder_report():
     rows = []
     for root, url in roots():
         exists = root.is_dir()
-        count = 0
-        size = 0
+        count = size = 0
         if exists:
             for p in root.rglob('*'):
                 if p.is_file():

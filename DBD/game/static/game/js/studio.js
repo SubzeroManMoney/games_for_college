@@ -1,13 +1,16 @@
 // game/static/game/js/studio.js
-// Браузер моделей с живым редактором трансформов: поворот, размер, сдвиг,
-// посадка на землю, тени, оттенок. Правки видны сразу и сохраняются на сервер.
-import { assets, BLANK_OVERRIDE, DEFAULT_HEIGHT } from './assets.js';
+// Браузер моделей: трансформ, просмотр анимаций без наложения, переназначение
+// клипов, поправки поз, вид от первого лица и точка переноски выжившего.
+// Ползунки строятся один раз; значение пишется прямо в нужный раздел overrides,
+// а во время перетаскивания элемент не пересинхронизируется —_drag не рвётся.
+import { assets, BLANK_OVERRIDE, BLANK_FP, BLANK_CARRY, BLANK_POSE, GAME_STATES, DEFAULT_HEIGHT } from './assets.js';
 
 const THREE = window.THREE;
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-const FIELDS = [
+const TRANSFORM = [
   ['yaw', 'Поворот Y', -180, 180, 1, '°'],
   ['pitch', 'Наклон X', -180, 180, 1, '°'],
   ['roll', 'Крен Z', -180, 180, 1, '°'],
@@ -16,63 +19,292 @@ const FIELDS = [
   ['oy', 'Сдвиг Y', -6, 6, .05, 'м'],
   ['oz', 'Сдвиг Z', -6, 6, .05, 'м'],
 ];
+const FP = [
+  ['x', 'Вправо', -2, 2, .01, 'м'],
+  ['y', 'Вверх', -4, 2, .01, 'м'],
+  ['z', 'Вперёд', -4, 1, .01, 'м'],
+  ['pitch', 'Наклон', -90, 90, 1, '°'],
+  ['yaw', 'Поворот', -90, 90, 1, '°'],
+  ['roll', 'Крен', -90, 90, 1, '°'],
+  ['scale', 'Размер', .1, 3, .01, '×'],
+  ['spread', 'Развод рук', 0, 2.5, .01, '×'],
+  ['bob', 'Тряска хода', 0, 3, .05, '×'],
+  ['sway', 'Инерция мыши', 0, 3, .05, '×'],
+];
+const CARRY = [
+  ['ox', 'Вправо', -2.5, 2.5, .01, 'м'],
+  ['oy', 'Высота', -1, 4, .01, 'м'],
+  ['oz', 'Вперёд', -2.5, 2.5, .01, 'м'],
+  ['pitch', 'Наклон тела', -180, 180, 1, '°'],
+  ['yaw', 'Разворот', -180, 180, 1, '°'],
+  ['roll', 'Крен тела', -180, 180, 1, '°'],
+];
+const POSE = [
+  ['ox', 'Сдвиг X', -3, 3, .01, 'м'],
+  ['oy', 'Сдвиг Y', -3, 3, .01, 'м'],
+  ['oz', 'Сдвиг Z', -3, 3, .01, 'м'],
+  ['pitch', 'Наклон', -180, 180, 1, '°'],
+  ['yaw', 'Поворот', -180, 180, 1, '°'],
+  ['roll', 'Крен', -180, 180, 1, '°'],
+  ['scale', 'Размер', .3, 2, .01, '×'],
+];
+const CARRY_PRESETS = {
+  'на плече': { ox: .34, oy: 1.62, oz: -.12, pitch: 84, yaw: 0, roll: 8 },
+  'перед собой': { ox: 0, oy: 1.15, oz: -.72, pitch: 12, yaw: 180, roll: 0 },
+  'под мышкой': { ox: .52, oy: 1.05, oz: -.18, pitch: 62, yaw: 0, roll: 22 },
+  'за спиной': { ox: 0, oy: 1.35, oz: .55, pitch: 70, yaw: 180, roll: 0 },
+  'в руках': { ox: 0, oy: .95, oz: -.85, pitch: 90, yaw: 0, roll: 0 },
+};
+const FP_PRESETS = {
+  'обычный': { x: 0, y: -.55, z: -.9, pitch: 0, yaw: 0, roll: 0, scale: 1, spread: 1, bob: 1, sway: 1 },
+  'ниже': { x: 0, y: -.85, z: -.8, pitch: 8, yaw: 0, roll: 0, scale: 1, spread: 1.1, bob: 1.2, sway: 1 },
+  'шире': { x: 0, y: -.6, z: -1.05, pitch: 0, yaw: 0, roll: 0, scale: 1.1, spread: 1.6, bob: .8, sway: 1.2 },
+  'модель целиком': { x: 0, y: -1.62, z: -.34, pitch: 0, yaw: 180, roll: 0, scale: 1, spread: 1, bob: 1, sway: 1 },
+};
+const TRANSFORM_KEYS = TRANSFORM.map(f => f[0]);
 
 export const studio = {
-  el: {}, entity: null, renderer: null, scene: null, camera: null, inst: null,
-  raf: 0, running: false, orbit: { yaw: .7, pitch: .32, dist: 6 }, drag: null,
-  wire: false, spin: true, grid: true, onChange: null, onToast: null,
-  _tmp: new THREE.Vector3(),
+  el: {}, entity: null, renderer: null, scene: null, camera: null,
+  inst: null, dummy: null, vm: null, vmInst: null,
+  raf: 0, running: false, orbit: { yaw: .7, pitch: .3, dist: 6 }, drag: null,
+  wire: false, spin: true, grid: true, locked: true, sub: 'transform',
+  animState: 'idle', animSpeed: 1, animLoop: true, animPaused: false, scrubbing: false,
+  fpPreview: false, carryPreview: true, animFilter: '',
+  onChange: null, onToast: null, _notifyAt: 0, _live: new Set(), _tmp: new THREE.Vector3(),
 
   init() {
     const ids = ['stModel', 'stFilter', 'stCanvas', 'stControls', 'stInfo', 'stReset',
       'stRandom', 'stExport', 'stSave', 'stSaveAll', 'stGround', 'stShadow', 'stTint',
-      'stWire', 'stSpin', 'stGrid', 'stHeight', 'stPreset'];
+      'stWire', 'stSpin', 'stGrid', 'stHeight', 'stPreset', 'stLock', 'stLockText',
+      'stAnims', 'stAnimFilter', 'stAnimPlay', 'stAnimLoop', 'stAnimSpeed', 'stAnimSpeedVal',
+      'stAnimTime', 'stAnimLabel', 'stAnimBack', 'stMap', 'stPose', 'stPoseState',
+      'stFp', 'stFpPreview', 'stFpPresets', 'stCarry', 'stCarryPreview', 'stCarryPresets',
+      'stSubTabs', 'stSubTransform', 'stSubAnim', 'stSubFp', 'stSubCarry', 'stAnimSrc'];
     for (const id of ids) this.el[id] = $(id);
     this.el.stFilter.oninput = () => this.paintModels();
     this.el.stModel.onchange = () => this.select(this.el.stModel.value);
-    this.el.stReset.onclick = () => this.apply(BLANK_OVERRIDE(), true);
+    this.el.stReset.onclick = () => this.write({ base: BLANK_OVERRIDE() });
     this.el.stRandom.onclick = () => this.randomize();
     this.el.stExport.onclick = () => this.exportJson();
     this.el.stSave.onclick = () => this.save();
     this.el.stSaveAll.onclick = () => this.saveAll();
     this.el.stGround.onclick = () => this.toggle('ground');
     this.el.stShadow.onclick = () => this.toggle('shadow');
-    this.el.stWire.onclick = () => { this.wire = !this.wire; this.el.stWire.dataset.on = String(this.wire); this.el.stWire.textContent = this.wire ? 'вкл' : 'выкл'; this.applyMaterials(); };
-    this.el.stSpin.onclick = () => { this.spin = !this.spin; this.el.stSpin.dataset.on = String(this.spin); this.el.stSpin.textContent = this.spin ? 'вкл' : 'выкл'; };
-    this.el.stGrid.onclick = () => { this.grid = !this.grid; this.el.stGrid.dataset.on = String(this.grid); this.el.stGrid.textContent = this.grid ? 'вкл' : 'выкл'; if (this.gridHelper) this.gridHelper.visible = this.grid; };
-    this.el.stTint.oninput = () => { const o = this.current(); o.tint = this.el.stTint.value; this.apply(o); };
-    this.el.stHeight.onchange = () => { this.frameCamera(); };
+    this.el.stWire.onclick = () => { this.wire = !this.wire; this.chip(this.el.stWire, this.wire); this.applyMaterials(); };
+    this.el.stSpin.onclick = () => { this.spin = !this.spin; this.chip(this.el.stSpin, this.spin); };
+    this.el.stGrid.onclick = () => {
+      this.grid = !this.grid; this.chip(this.el.stGrid, this.grid);
+      if (this.gridHelper) this.gridHelper.visible = this.grid;
+    };
+    this.el.stTint.oninput = () => this.write({ base: { tint: this.el.stTint.value } });
+    this.el.stHeight.onclick = () => this.frameCamera();
     this.el.stPreset.onclick = () => this.preset();
+    this.el.stSubTabs.onclick = e => { const b = e.target.closest('[data-sub]'); if (b) this.setSub(b.dataset.sub); };
+
+    this.el.stAnimFilter.oninput = () => { this.animFilter = this.el.stAnimFilter.value.toLowerCase(); this.paintAnims(); };
+    this.el.stAnimPlay.onclick = () => {
+      this.animPaused = !this.animPaused;
+      if (this.inst) this.inst.setPaused(this.animPaused);
+      this.el.stAnimPlay.textContent = this.animPaused ? 'играть' : 'пауза';
+      this.chip(this.el.stAnimPlay, !this.animPaused);
+    };
+    this.el.stAnimLoop.onclick = () => {
+      this.animLoop = !this.animLoop;
+      if (this.inst) this.inst.setLoop(this.animLoop);
+      this.chip(this.el.stAnimLoop, this.animLoop);
+    };
+    this.el.stAnimBack.onclick = () => { if (this.inst) this.inst.seek(0); };
+    this.el.stAnimSpeed.oninput = () => {
+      this.animSpeed = parseFloat(this.el.stAnimSpeed.value);
+      this.el.stAnimSpeedVal.textContent = this.animSpeed.toFixed(2) + '×';
+      if (this.inst) this.inst.setSpeed(this.animSpeed);
+    };
+    const scrub = this.el.stAnimTime;
+    scrub.addEventListener('pointerdown', () => { this.scrubbing = true; });
+    scrub.addEventListener('pointerup', () => { this.scrubbing = false; });
+    scrub.addEventListener('pointercancel', () => { this.scrubbing = false; });
+    scrub.addEventListener('blur', () => { this.scrubbing = false; });
+    scrub.oninput = () => {
+      if (!this.inst) return;
+      this.inst.seek(parseFloat(scrub.value));
+      this.inst.setPaused(true);
+      this.animPaused = true;
+      this.el.stAnimPlay.textContent = 'играть';
+      this.chip(this.el.stAnimPlay, false);
+    };
+    this.el.stFpPreview.onclick = () => {
+      this.fpPreview = !this.fpPreview;
+      this.chip(this.el.stFpPreview, this.fpPreview);
+      this.updateViewmodel();
+      this.updateDummy();
+      if (this.inst) this.inst.root.visible = !this.fpPreview;
+    };
+    this.el.stCarryPreview.onclick = () => {
+      this.carryPreview = !this.carryPreview;
+      this.chip(this.el.stCarryPreview, this.carryPreview);
+      this.updateDummy();
+    };
+    this.el.stFpPresets.innerHTML = Object.keys(FP_PRESETS).map(k => `<button data-fpp="${k}">${k}</button>`).join('');
+    this.el.stFpPresets.querySelectorAll('[data-fpp]').forEach(b => b.onclick = () => {
+      if (this.locked) return;
+      this.write({ fp: Object.assign(BLANK_FP(), FP_PRESETS[b.dataset.fpp]) });
+    });
+    this.el.stCarryPresets.innerHTML = Object.keys(CARRY_PRESETS).map(k => `<button data-cp="${k}">${k}</button>`).join('');
+    this.el.stCarryPresets.querySelectorAll('[data-cp]').forEach(b => b.onclick = () => {
+      if (this.locked) return;
+      this.write({ carry: Object.assign(BLANK_CARRY(), CARRY_PRESETS[b.dataset.cp]) });
+    });
+
+    this.rows(this.el.stControls, TRANSFORM, 'base', () => this.current(),
+      o => this.write({ base: o }, true));
+    this.rows(this.el.stFp, FP, 'fp', () => this.current().fp,
+      o => this.write({ fp: o }, true));
+    this.rows(this.el.stCarry, CARRY, 'carry', () => this.current().carry,
+      o => this.write({ carry: o }, true));
+    this.rows(this.el.stPose, POSE, 'pose', () => this.poseObj(),
+      o => this.write({ pose: { state: this.animState, values: o } }, true));
 
     const cv = this.el.stCanvas;
     cv.addEventListener('contextmenu', e => e.preventDefault());
-    cv.addEventListener('mousedown', e => {
+    cv.addEventListener('pointerdown', e => {
+      if (this.fpPreview) return;
       this.drag = { x: e.clientX, y: e.clientY, yaw: this.orbit.yaw, pitch: this.orbit.pitch };
+      try { cv.setPointerCapture(e.pointerId); } catch (err) { /* не критично */ }
       e.preventDefault();
     });
-    addEventListener('mousemove', e => {
+    cv.addEventListener('pointermove', e => {
       if (!this.drag || !this.running) return;
       this.orbit.yaw = this.drag.yaw - (e.clientX - this.drag.x) * .008;
       this.orbit.pitch = clamp(this.drag.pitch + (e.clientY - this.drag.y) * .006, -.5, 1.35);
     });
-    addEventListener('mouseup', () => { this.drag = null; });
+    const drop = e => {
+      if (this.drag) { try { cv.releasePointerCapture(e.pointerId); } catch (err) { /* ок */ } }
+      this.drag = null;
+    };
+    cv.addEventListener('pointerup', drop);
+    cv.addEventListener('pointercancel', drop);
     cv.addEventListener('wheel', e => {
-      if (!this.running) return;
+      if (!this.running || this.fpPreview) return;
       e.preventDefault();
       this.orbit.dist = clamp(this.orbit.dist * (e.deltaY < 0 ? .9 : 1.11), 1.2, 40);
     }, { passive: false });
     addEventListener('resize', () => { if (this.running) this.resize(); });
+    this.setSub('transform');
+  },
+
+  chip(el, on) { if (!el) return; el.dataset.on = String(!!on); el.textContent = on ? 'вкл' : 'выкл'; },
+
+  /** Одна группа ползунков: DOM строится один раз, дальше только синхронизация. */
+  rows(host, fields, group, read, write) {
+    const sig = fields.map(f => f[0]).join(',');
+    if (host.dataset.sig !== sig) {
+      host.dataset.sig = sig;
+      host.innerHTML = fields.map(([k, label, min, max, step, unit]) =>
+        `<div class="stRow"><span>${label}</span><span class="stCtl">
+          <input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}">
+          <input type="number" data-n="${k}" min="${min}" max="${max}" step="${step}">
+          <b>${unit}</b></span></div>`).join('');
+      host.querySelectorAll('[data-k]').forEach(inp => {
+        const k = inp.dataset.k;
+        const live = group + ':' + k;
+        const num = host.querySelector(`[data-n="${k}"]`);
+        const grab = () => this._live.add(live);
+        const release = () => this._live.delete(live);
+        inp.addEventListener('pointerdown', grab);
+        inp.addEventListener('pointerup', release);
+        inp.addEventListener('pointercancel', release);
+        inp.addEventListener('blur', release);
+        inp.addEventListener('keydown', grab);
+        inp.addEventListener('keyup', release);
+        inp.addEventListener('input', () => {
+          if (this.locked) return;
+          const o = read();
+          o[k] = parseFloat(inp.value);
+          if (num) num.value = o[k];
+          write(o);
+        });
+      });
+      host.querySelectorAll('[data-n]').forEach(inp => {
+        const k = inp.dataset.n;
+        const rng = host.querySelector(`[data-k="${k}"]`);
+        inp.addEventListener('change', () => {
+          if (this.locked) return;
+          const f = fields.find(x => x[0] === k);
+          const o = read();
+          o[k] = clamp(parseFloat(inp.value) || 0, f[2], f[3]);
+          inp.value = o[k];
+          if (rng) rng.value = o[k];
+          write(o);
+        });
+      });
+    }
+    this.syncRows(host, fields, group, read);
+  },
+
+  syncRows(host, fields, group, read) {
+    const o = read() || {};
+    for (const [k] of fields) {
+      const rng = host.querySelector(`[data-k="${k}"]`);
+      const num = host.querySelector(`[data-n="${k}"]`);
+      const v = o[k] == null ? 0 : o[k];
+      const busy = this._live.has(group + ':' + k);
+      if (rng) {
+        if (!busy && document.activeElement !== rng) rng.value = v;
+        rng.disabled = this.locked;
+      }
+      if (num) {
+        if (!busy && document.activeElement !== num) num.value = v;
+        num.disabled = this.locked;
+      }
+    }
+  },
+
+  poseObj() {
+    const o = this.current();
+    return Object.assign(BLANK_POSE(), o.poses[this.animState] || {});
+  },
+
+  setSub(sub) {
+    this.sub = sub;
+    this.el.stSubTabs.querySelectorAll('[data-sub]').forEach(b => b.classList.toggle('on', b.dataset.sub === sub));
+    for (const [k, id] of [['transform', 'stSubTransform'], ['anim', 'stSubAnim'], ['fp', 'stSubFp'], ['carry', 'stSubCarry']]) {
+      this.el[id].hidden = k !== sub;
+    }
+    if (sub !== 'fp' && this.fpPreview) {
+      this.fpPreview = false;
+      this.chip(this.el.stFpPreview, false);
+      this.updateViewmodel();
+      this.updateDummy();
+      if (this.inst) this.inst.root.visible = true;
+    }
+    this.syncAll();
+    setTimeout(() => this.resize(), 20);
+  },
+
+  setLocked(v) {
+    this.locked = !!v;
+    this.el.stLock.hidden = !this.locked;
+    this.el.stLockText.textContent = this.locked
+      ? 'Правка закрыта. Войдите в админку (Ctrl+Shift+A) с правом «Модели». Просмотр анимаций доступен.'
+      : '';
+    [this.el.stGround, this.el.stShadow, this.el.stTint, this.el.stReset, this.el.stRandom,
+      this.el.stPreset, this.el.stSave, this.el.stSaveAll].forEach(b => { if (b) b.disabled = this.locked; });
+    this.el.stFpPresets.querySelectorAll('button').forEach(b => { b.disabled = this.locked; });
+    this.el.stCarryPresets.querySelectorAll('button').forEach(b => { b.disabled = this.locked; });
+    this.el.stMap.querySelectorAll('select').forEach(s => { s.disabled = this.locked; });
+    this.syncAll();
   },
 
   current() { return this.entity ? assets.override(this.entity) : BLANK_OVERRIDE(); },
 
   async open() {
-    try { if (!assets.manifest) await assets.fetchManifest(); } catch (e) { /* встроенные всё равно есть */ }
+    try { if (!assets.manifest) await assets.fetchManifest(); } catch (e) { /* встроенные есть */ }
     this.paintModels();
     if (!this.entity) this.entity = assets.list()[0] || 'survivor';
     this.el.stModel.value = this.entity;
     this.start();
     await this.select(this.entity);
+    this.setLocked(this.locked);
   },
 
   close() { this.stop(); },
@@ -83,10 +315,8 @@ export const studio = {
     const report = new Map(assets.report().map(r => [r.entity, r]));
     this.el.stModel.innerHTML = list.map(k => {
       const r = report.get(k);
-      const mark = assets.overrides[k] ? ' •' : '';
-      return `<option value="${k}">${k}${r && r.custom ? ' (своя)' : ''}${mark}</option>`;
+      return `<option value="${k}"${k === this.entity ? ' selected' : ''}>${k}${r && r.custom ? ' · своя' : ''}${assets.overrides[k] ? ' •' : ''}</option>`;
     }).join('');
-    if (this.entity && list.includes(this.entity)) this.el.stModel.value = this.entity;
   },
 
   start() {
@@ -100,23 +330,23 @@ export const studio = {
       this.raf = requestAnimationFrame(tick);
       if (!this.running) return;
       const dt = Math.min(.08, (now - last) / 1000); last = now;
-      if (this.spin && !this.drag) this.orbit.yaw += dt * .35;
+      if (this.spin && !this.drag && !this.fpPreview) this.orbit.yaw += dt * .35;
       this.placeCamera();
-      if (this.inst && this.inst.update) this.inst.update(dt);
+      if (this.inst) {
+        this.inst.update(dt);
+        assets.applyPose(this.inst.root, this.entity, this.animState);
+      }
+      if (this.dummy && this.dummy.update) this.dummy.update(dt);
+      this.tickAnim();
       this.renderer.render(this.scene, this.camera);
     };
     this.raf = requestAnimationFrame(tick);
   },
 
-  stop() {
-    this.running = false;
-    cancelAnimationFrame(this.raf); this.raf = 0;
-    this.drag = null;
-  },
+  stop() { this.running = false; cancelAnimationFrame(this.raf); this.raf = 0; this.drag = null; this._live.clear(); },
 
   buildScene() {
-    const cv = this.el.stCanvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: false });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.el.stCanvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     this.renderer.outputEncoding = THREE.sRGBEncoding;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -125,9 +355,10 @@ export const studio = {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0a1013);
-    this.scene.fog = new THREE.Fog(0x0a1013, 14, 40);
-    this.camera = new THREE.PerspectiveCamera(45, 1, .05, 120);
-    this.scene.add(new THREE.HemisphereLight(0x93aacd, 0x1a2018, .75));
+    this.scene.fog = new THREE.Fog(0x0a1013, 16, 46);
+    this.camera = new THREE.PerspectiveCamera(48, 1, .04, 120);
+    this.scene.add(this.camera);
+    this.scene.add(new THREE.HemisphereLight(0x93aacd, 0x1a2018, .8));
     const key = new THREE.DirectionalLight(0xffe6c4, 2.4);
     key.position.set(4, 7, 5); key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -137,8 +368,7 @@ export const studio = {
     this.scene.add(key);
     const rim = new THREE.DirectionalLight(0x7fa3c9, 1.5); rim.position.set(-5, 3, -4); this.scene.add(rim);
     const fill = new THREE.DirectionalLight(0x8fd14f, .35); fill.position.set(0, 2, -6); this.scene.add(fill);
-    const ground = new THREE.Mesh(
-      new THREE.CircleGeometry(14, 48),
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(14, 48),
       new THREE.MeshStandardMaterial({ color: 0x1d2a24, roughness: .95, metalness: .02 }));
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; this.scene.add(ground);
     this.gridHelper = new THREE.GridHelper(20, 20, 0x4e6355, 0x26332c);
@@ -146,16 +376,16 @@ export const studio = {
     this.gridHelper.material.transparent = true;
     this.gridHelper.material.opacity = .5;
     this.scene.add(this.gridHelper);
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(.46, .5, 40),
+    const ring = new THREE.Mesh(new THREE.RingGeometry(.46, .5, 40),
       new THREE.MeshBasicMaterial({ color: 0xd99a3c, transparent: true, opacity: .55, side: THREE.DoubleSide }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = .008; this.scene.add(ring);
+    this.vm = new THREE.Group();
+    this.camera.add(this.vm);
   },
 
   resize() {
     if (!this.renderer) return;
-    const wrap = this.el.stCanvas.parentElement;
-    const r = wrap.getBoundingClientRect();
+    const r = this.el.stCanvas.parentElement.getBoundingClientRect();
     const w = Math.max(80, Math.floor(r.width)), h = Math.max(80, Math.floor(r.height));
     this.renderer.setSize(w, h, false);
     this.el.stCanvas.style.width = w + 'px';
@@ -165,8 +395,14 @@ export const studio = {
   },
 
   placeCamera() {
+    const height = this.inst ? (this.inst.root.userData.height || 1.8) : 1.8;
+    if (this.fpPreview) {
+      this.camera.position.set(0, height * .92, 0);
+      this.camera.rotation.set(0, Math.PI, 0, 'YXZ');
+      return;
+    }
     const o = this.orbit;
-    const t = this._tmp.set(0, (this.inst ? this.inst.root.userData.height || 1.5 : 1.5) * .45, 0);
+    const t = this._tmp.set(0, height * .45, 0);
     this.camera.position.set(
       t.x + Math.sin(o.yaw) * Math.cos(o.pitch) * o.dist,
       t.y + Math.sin(o.pitch) * o.dist + .4,
@@ -175,7 +411,7 @@ export const studio = {
   },
 
   frameCamera() {
-    const h = this.inst ? (this.inst.root.userData.height || 1.5) : 1.5;
+    const h = this.inst ? (this.inst.root.userData.height || 1.8) : 1.8;
     this.orbit.dist = clamp(h * 2.4 + 1.2, 1.6, 30);
   },
 
@@ -187,110 +423,255 @@ export const studio = {
       this.el.stInfo.innerHTML = '<div class="stLoad">Загружаю модель…</div>';
       try { await assets.loadEntity(entity); } catch (e) { /* заглушка */ }
     }
+    if (!this.animState) this.animState = 'idle';
     this.rebuild();
-    this.paintControls();
+    this.syncAll();
     this.frameCamera();
+    this.setLocked(this.locked);
   },
 
   rebuild() {
-    if (this.inst) {
-      this.scene.remove(this.inst.root);
-      this.inst.root.traverse(n => {
+    const dispose = (obj) => {
+      if (!obj) return;
+      this.scene.remove(obj);
+      obj.traverse(n => {
         if (n.isMesh && n.material) (Array.isArray(n.material) ? n.material : [n.material]).forEach(m => m.dispose());
       });
-      this.inst = null;
-    }
-    this.inst = assets.spawn(this.entity, { state: 'idle', slot: 0 });
+    };
+    if (this.inst) { dispose(this.inst.root); this.inst = null; }
+    this.inst = assets.spawn(this.entity, { state: this.animState, slot: 0 });
     this.scene.add(this.inst.root);
+    this.inst.setAutoIdle(false);
+    this.inst.setLoop(this.animLoop);
+    this.inst.setSpeed(this.animSpeed);
+    this.inst.solo(this.animState);
+    this.inst.setPaused(this.animPaused);
+    this.inst.root.visible = !this.fpPreview;
     this.applyMaterials();
+    this.paintAnims();
+    this.paintMap();
     this.paintInfo();
+    this.updateDummy();
+    this.updateViewmodel();
   },
 
   applyMaterials() {
-    if (!this.inst) return;
-    this.inst.root.traverse(n => {
-      if (!n.isMesh || !n.material) return;
-      (Array.isArray(n.material) ? n.material : [n.material]).forEach(m => {
-        m.wireframe = this.wire;
-        m.needsUpdate = true;
+    const set = (root) => {
+      if (!root) return;
+      root.traverse(n => {
+        if (!n.isMesh || !n.material) return;
+        (Array.isArray(n.material) ? n.material : [n.material]).forEach(m => { m.wireframe = this.wire; m.needsUpdate = true; });
       });
+    };
+    set(this.inst && this.inst.root);
+    set(this.dummy && this.dummy.root);
+    set(this.vmInst && this.vmInst.root);
+  },
+
+  updateDummy() {
+    if (this.dummy) { this.scene.remove(this.dummy.root); this.dummy = null; }
+    const isMonster = this.entity && this.entity.startsWith('monster_');
+    if (!this.carryPreview || !isMonster || this.fpPreview) return;
+    this.dummy = assets.spawn('survivor', { slot: 1, state: 'carried' });
+    this.dummy.setAutoIdle(false);
+    this.dummy.setLoop(true);
+    this.dummy.solo('carried');
+    this.scene.add(this.dummy.root);
+    this.applyMaterials();
+    this.placeDummy();
+  },
+
+  placeDummy() {
+    if (!this.dummy || !this.inst) return;
+    const c = this.current().carry;
+    const base = this.inst.root;
+    const yaw = base.rotation.y;
+    const s = Math.sin(yaw), co = Math.cos(yaw);
+    const r = this.dummy.root;
+    r.position.set(
+      base.position.x + c.ox * co + c.oz * s,
+      base.position.y + c.oy,
+      base.position.z - c.ox * s + c.oz * co);
+    r.rotation.set(c.pitch * Math.PI / 180, yaw + c.yaw * Math.PI / 180, c.roll * Math.PI / 180, 'YXZ');
+  },
+
+  updateViewmodel() {
+    if (this.vmInst) { this.vm.remove(this.vmInst.root); this.vmInst = null; }
+    if (!this.fpPreview || !this.entity) { this.vm.visible = false; return; }
+    this.vm.visible = true;
+    this.vmInst = assets.spawn(this.entity, { state: 'idle', slot: 0 });
+    this.vmInst.setAutoIdle(false);
+    this.vmInst.setLoop(true);
+    this.vmInst.solo('idle');
+    this.vm.add(this.vmInst.root);
+    this.applyMaterials();
+    this.placeViewmodel();
+  },
+
+  placeViewmodel() {
+    if (!this.vmInst) return;
+    const f = this.current().fp;
+    this.vm.position.set(f.x, f.y, f.z);
+    this.vm.rotation.set(f.pitch * Math.PI / 180, f.yaw * Math.PI / 180, f.roll * Math.PI / 180, 'YXZ');
+    this.vm.scale.setScalar(f.scale);
+  },
+
+  paintAnims() {
+    const states = (this.inst && this.inst.states) || [];
+    const list = states.filter(s => !this.animFilter || s.includes(this.animFilter)
+      || (this.inst.source(s) || '').toLowerCase().includes(this.animFilter));
+    if (!states.length) {
+      this.el.stAnims.innerHTML = '<div class="admEmpty">У модели нет клипов — она статична.</div>';
+      this.el.stAnimLabel.textContent = '—';
+      this.el.stAnimSrc.textContent = '';
+      [this.el.stAnimTime, this.el.stAnimPlay, this.el.stAnimLoop, this.el.stAnimBack, this.el.stAnimSpeed]
+        .forEach(e => { if (e) e.disabled = true; });
+      return;
+    }
+    [this.el.stAnimTime, this.el.stAnimPlay, this.el.stAnimLoop, this.el.stAnimBack, this.el.stAnimSpeed]
+      .forEach(e => { if (e) e.disabled = false; });
+    if (!states.includes(this.animState)) this.animState = states[0];
+    this.el.stAnims.innerHTML = list.map(s =>
+      `<button data-anim="${esc(s)}" class="${s === this.animState ? 'on' : ''}">
+        <b>${esc(s)}</b><i>${esc(this.inst.source(s) || '—')}</i></button>`).join('')
+      || '<div class="admEmpty">Ничего не найдено</div>';
+    this.el.stAnims.querySelectorAll('[data-anim]').forEach(b => b.onclick = () => this.playState(b.dataset.anim));
+    this.el.stPoseState.textContent = this.animState;
+  },
+
+  playState(state) {
+    this.animState = state;
+    this.animPaused = false;
+    this.el.stAnimPlay.textContent = 'пауза';
+    this.chip(this.el.stAnimPlay, true);
+    if (this.inst) {
+      this.inst.solo(state);
+      this.inst.setLoop(this.animLoop);
+      this.inst.setSpeed(this.animSpeed);
+      this.inst.setPaused(false);
+      assets.applyPose(this.inst.root, this.entity, null);
+      assets.applyPose(this.inst.root, this.entity, state);
+    }
+    this.el.stAnims.querySelectorAll('[data-anim]').forEach(x => x.classList.toggle('on', x.dataset.anim === state));
+    this.el.stPoseState.textContent = state;
+    this.syncRows(this.el.stPose, POSE, 'pose', () => this.poseObj());
+  },
+
+  paintMap() {
+    const names = assets.clipNames(this.entity);
+    const o = this.current();
+    const states = GAME_STATES.filter(s => this.entity && this.entity.startsWith('monster_')
+      ? true : !['attack', 'lunge', 'power', 'carry'].includes(s));
+    if (!names.length) {
+      this.el.stMap.innerHTML = '<div class="admEmpty">Нет клипов для переназначения.</div>';
+      return;
+    }
+    this.el.stMap.innerHTML = states.map(s => {
+      const cur = o.clips[s] || '';
+      const auto = this.inst && this.inst.has(s) ? this.inst.source(s) : '';
+      return `<label class="stMapRow"><span>${s}</span>
+        <select data-map="${s}"${this.locked ? ' disabled' : ''}>
+          <option value="">авто${auto ? ' · ' + esc(auto) : ' · нет'}</option>
+          ${names.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(n)}</option>`).join('')}
+        </select></label>`;
+    }).join('');
+    this.el.stMap.querySelectorAll('[data-map]').forEach(sel => sel.onchange = () => {
+      if (this.locked) return;
+      const clips = Object.assign({}, this.current().clips);
+      if (sel.value) clips[sel.dataset.map] = sel.value;
+      else delete clips[sel.dataset.map];
+      this.write({ clips });
+      this.rebuild();
     });
   },
 
-  apply(o, rebuildModel) {
-    if (!this.entity) return;
+  tickAnim() {
+    if (!this.inst || !this.inst.info) return;
+    const i = this.inst.info();
+    if (!i) { this.el.stAnimLabel.textContent = '—'; return; }
+    this.el.stAnimLabel.textContent = `${i.requested} · ${i.time.toFixed(2)} / ${i.duration.toFixed(2)} с`;
+    this.el.stAnimSrc.textContent = i.source || '';
+    if (!this.scrubbing && document.activeElement !== this.el.stAnimTime) this.el.stAnimTime.value = i.frac;
+  },
+
+  syncAll() {
+    this.syncRows(this.el.stControls, TRANSFORM, 'base', () => this.current());
+    this.syncRows(this.el.stFp, FP, 'fp', () => this.current().fp);
+    this.syncRows(this.el.stCarry, CARRY, 'carry', () => this.current().carry);
+    this.syncRows(this.el.stPose, POSE, 'pose', () => this.poseObj());
+    const o = this.current();
+    this.chip(this.el.stGround, o.ground);
+    this.chip(this.el.stShadow, o.shadow);
+    this.chip(this.el.stWire, this.wire);
+    this.chip(this.el.stSpin, this.spin);
+    this.chip(this.el.stGrid, this.grid);
+    this.chip(this.el.stFpPreview, this.fpPreview);
+    this.chip(this.el.stCarryPreview, this.carryPreview);
+    if (document.activeElement !== this.el.stTint) this.el.stTint.value = o.tint || '#ffffff';
+    this.el.stPoseState.textContent = this.animState;
+  },
+
+  /** Единая точка записи: патч merging в нужный раздел overrides. */
+  write(patch, quiet) {
+    if (!this.entity || this.locked) return;
+    const o = this.current();
+    if (patch.base) {
+      for (const k of TRANSFORM_KEYS) if (patch.base[k] !== undefined) o[k] = patch.base[k];
+      if (patch.base.ground !== undefined) o.ground = patch.base.ground;
+      if (patch.base.shadow !== undefined) o.shadow = patch.base.shadow;
+      if (patch.base.tint !== undefined) o.tint = patch.base.tint;
+    }
+    if (patch.fp) o.fp = Object.assign(BLANK_FP(), patch.fp);
+    if (patch.carry) o.carry = Object.assign(BLANK_CARRY(), patch.carry);
+    if (patch.clips) o.clips = Object.assign({}, patch.clips);
+    if (patch.pose) {
+      const p = Object.assign(BLANK_POSE(), patch.pose.values);
+      const blank = BLANK_POSE();
+      const isBlank = Object.keys(blank).every(k => Math.abs(p[k] - blank[k]) < 1e-6);
+      if (isBlank) delete o.poses[patch.pose.state];
+      else o.poses[patch.pose.state] = p;
+    }
     assets.setOverride(this.entity, o);
     if (this.inst) {
       assets.retransform(this.inst.root, this.entity);
+      assets.applyPose(this.inst.root, this.entity, null);
+      assets.applyPose(this.inst.root, this.entity, this.animState);
       this.applyMaterials();
     }
-    this.paintControls();
+    this.placeDummy();
+    this.placeViewmodel();
+    this.syncAll();
     this.paintInfo();
-    this.paintModels();
-    if (this.onChange) this.onChange(this.entity);
+    const now = performance.now();
+    if (!quiet || now - this._notifyAt > 260) {
+      this._notifyAt = now;
+      if (this.onChange) this.onChange(this.entity);
+    }
   },
 
   toggle(key) {
+    if (this.locked) return;
     const o = this.current();
-    o[key] = !o[key];
-    this.apply(o);
+    this.write({ base: { [key]: !o[key] } });
   },
 
   randomize() {
-    const o = this.current();
-    o.yaw = Math.round(Math.random() * 360 - 180);
-    o.scale = +(0.6 + Math.random() * 1.4).toFixed(2);
-    o.pitch = Math.round((Math.random() - .5) * 24);
-    o.roll = Math.round((Math.random() - .5) * 24);
-    this.apply(o);
+    if (this.locked) return;
+    this.write({
+      base: {
+        yaw: Math.round(Math.random() * 360 - 180),
+        scale: +(0.6 + Math.random() * 1.4).toFixed(2),
+        pitch: Math.round((Math.random() - .5) * 24),
+        roll: Math.round((Math.random() - .5) * 24),
+      },
+    });
     if (this.onToast) this.onToast('Случайный трансформ применён', 'info');
   },
 
   preset() {
-    const o = this.current();
-    o.yaw = 180; o.pitch = 0; o.roll = 0; o.scale = 1;
-    o.ox = 0; o.oy = 0; o.oz = 0; o.ground = true;
-    this.apply(o);
+    if (this.locked) return;
+    this.write({ base: { yaw: 180, pitch: 0, roll: 0, scale: 1, ox: 0, oy: 0, oz: 0, ground: true } });
     if (this.onToast) this.onToast('Развёрнуто на 180° и посажено на землю', 'good');
-  },
-
-  paintControls() {
-    const o = this.current();
-    const rows = FIELDS.map(([key, label, min, max, step, unit]) =>
-      `<label class="stRow"><span>${label}</span>
-        <span class="stCtl">
-          <input type="range" data-k="${key}" min="${min}" max="${max}" step="${step}" value="${o[key]}">
-          <input type="number" data-n="${key}" min="${min}" max="${max}" step="${step}" value="${o[key]}">
-          <b>${unit}</b>
-        </span></label>`).join('');
-    this.el.stControls.innerHTML = rows;
-    this.el.stControls.querySelectorAll('[data-k]').forEach(inp => {
-      inp.oninput = () => {
-        const c = this.current();
-        c[inp.dataset.k] = parseFloat(inp.value);
-        this.apply(c);
-      };
-    });
-    this.el.stControls.querySelectorAll('[data-n]').forEach(inp => {
-      inp.onchange = () => {
-        const c = this.current();
-        const k = inp.dataset.n;
-        const f = FIELDS.find(x => x[0] === k);
-        c[k] = clamp(parseFloat(inp.value) || 0, f[2], f[3]);
-        this.apply(c);
-      };
-    });
-    this.el.stGround.dataset.on = String(o.ground);
-    this.el.stGround.textContent = o.ground ? 'вкл' : 'выкл';
-    this.el.stShadow.dataset.on = String(o.shadow);
-    this.el.stShadow.textContent = o.shadow ? 'вкл' : 'выкл';
-    this.el.stTint.value = o.tint || '#ffffff';
-    this.el.stWire.dataset.on = String(this.wire);
-    this.el.stWire.textContent = this.wire ? 'вкл' : 'выкл';
-    this.el.stSpin.dataset.on = String(this.spin);
-    this.el.stSpin.textContent = this.spin ? 'вкл' : 'выкл';
-    this.el.stGrid.dataset.on = String(this.grid);
-    this.el.stGrid.textContent = this.grid ? 'вкл' : 'выкл';
   },
 
   paintInfo() {
@@ -298,27 +679,24 @@ export const studio = {
     const u = this.inst.root.userData;
     const r = assets.report().find(x => x.entity === this.entity) || {};
     const d = u.dims || { w: 0, h: 0, d: 0 };
-    const states = (this.inst.states || []).join(', ') || 'нет клипов';
+    const o = this.current();
     this.el.stInfo.innerHTML =
-      `<div><span>Источник</span><b>${r.custom ? 'своя модель' : 'заглушка'}</b></div>`
+      `<div><span>Источник</span><b>${r.custom ? 'своя' : 'заглушка'}</b></div>`
       + `<div><span>Формат</span><b>${r.format ? r.format.toUpperCase() : '—'}</b></div>`
-      + `<div><span>Габарит</span><b>${d.w} × ${d.h} × ${d.d} м</b></div>`
-      + `<div><span>Базовая высота</span><b>${DEFAULT_HEIGHT[this.entity] || 1.8} м</b></div>`
-      + `<div><span>Скелет</span><b>${u.skinned ? 'да' : 'нет'}</b></div>`
-      + `<div class="wide"><span>Клипы</span><b>${states}</b></div>`
-      + (assets.overrides[this.entity] ? '<div class="wide ok">Трансформ изменён в браузере</div>' : '');
+      + `<div><span>Габарит</span><b>${d.w}×${d.h}×${d.d}</b></div>`
+      + `<div><span>База</span><b>${DEFAULT_HEIGHT[this.entity] || 1.8} м</b></div>`
+      + `<div><span>Клипов</span><b>${(this.inst.states || []).length}</b></div>`
+      + `<div><span>Поз правлено</span><b>${Object.keys(o.poses).length}</b></div>`
+      + (assets.overrides[this.entity] ? '<div class="wide ok">Есть браузерные правки</div>' : '');
   },
 
   exportJson() {
     const o = this.current();
     const payload = {
       height: DEFAULT_HEIGHT[this.entity] || 1.8,
-      yaw: o.yaw,
-      offset: [o.ox, o.oy + (o.pitch || o.roll ? 0 : 0), o.oz],
-      ground: o.ground,
-      castShadow: o.shadow,
-      _browserTransform: { pitch: o.pitch, roll: o.roll, scale: o.scale },
-      _note: 'yaw/offset/ground/castShadow читаются движком из entity.json; pitch/roll/scale хранятся в overrides.json',
+      yaw: o.yaw, offset: [o.ox, o.oy, o.oz], ground: o.ground, castShadow: o.shadow,
+      clips: o.clips,
+      _browser: { pitch: o.pitch, roll: o.roll, scale: o.scale, tint: o.tint, poses: o.poses, fp: o.fp, carry: o.carry },
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
@@ -326,14 +704,14 @@ export const studio = {
     a.download = this.entity + '.entity.json';
     document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
-    if (this.onToast) this.onToast('entity.json скачан', 'good');
+    if (this.onToast) this.onToast('JSON скачан', 'good');
   },
 
   async save() {
     try {
       await assets.pushOverride(this.entity, this.current());
       this.paintModels(); this.paintInfo();
-      if (this.onToast) this.onToast('Трансформ сохранён на сервере', 'good');
+      if (this.onToast) this.onToast('Сохранено на сервере', 'good');
       if (this.onChange) this.onChange(this.entity);
     } catch (e) {
       if (this.onToast) this.onToast('Не сохранено: ' + e.message);
@@ -343,7 +721,7 @@ export const studio = {
   async saveAll() {
     try {
       for (const k of Object.keys(assets.overrides)) await assets.pushOverride(k, assets.overrides[k]);
-      if (this.onToast) this.onToast('Все трансформы сохранены', 'good');
+      if (this.onToast) this.onToast('Все правки сохранены', 'good');
       if (this.onChange) this.onChange(null);
     } catch (e) {
       if (this.onToast) this.onToast('Не сохранено: ' + e.message);

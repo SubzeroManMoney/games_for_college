@@ -22,8 +22,7 @@ function glowTex(a, b) {
 }
 const COAT = [0x4d6377, 0x5e6b47, 0x7a4e39, 0x5c4f66];
 
-// Бесцветное преломление только внутри силуэта монстра. Скининг сохраняется,
-// поэтому модель не складывается и не «падает» при входе в пелену.
+// Бесцветное преломление внутри силуэта. Скининг сохраняется — модель не ломается.
 const VEIL_VERT = `
 #include <common>
 #include <skinning_pars_vertex>
@@ -59,7 +58,7 @@ void main(){
 export const world = {
   renderer: null, scene: null, camera: null, clock: null,
   moon: null, camLamp: null, beam: null, beamTarget: null, beamCone: null, beamDust: null,
-  claws: null, clawArms: [],
+  vm: null, vmEntity: '', vmInst: null, claws: null, clawArms: [],
   rigs: {}, contacts: {}, propInstances: [],
   props: { gens: {}, gates: {}, pallets: {}, traps: {}, lockers: {}, chests: {}, totems: {} },
   hatch: null, statics: [], lamps: [], mist: [], motes: null, sparks: null, grass: null, pebbles: null,
@@ -75,7 +74,7 @@ export const world = {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x04070a);
     this.scene.fog = new THREE.FogExp2(0x04070a, .05);
-    this.camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, .08, 82);
+    this.camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, .06, 82);
     this.camera.position.set(50, 2.3, 18);
     this.scene.add(this.camera);
 
@@ -120,8 +119,7 @@ export const world = {
     this.beamCone = new THREE.Mesh(coneGeo, new THREE.MeshBasicMaterial({
       color: 0xffd9a4, transparent: true, opacity: .05, depthWrite: false,
       blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-    this.beamCone.renderOrder = 3;
-    this.beamCone.userData.noVeil = true;
+    this.beamCone.renderOrder = 3; this.beamCone.userData.noVeil = true;
     this.scene.add(this.beamCone);
 
     const bdg = new THREE.BufferGeometry(), bdp = [];
@@ -133,8 +131,7 @@ export const world = {
 
     this.rt = new THREE.WebGLRenderTarget(2, 2, {
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
-      format: THREE.RGBAFormat, depthBuffer: true, stencilBuffer: false,
-    });
+      format: THREE.RGBAFormat, depthBuffer: true, stencilBuffer: false });
     this.rt.texture.encoding = THREE.sRGBEncoding;
 
     const disc = new THREE.Mesh(geo('moon', () => new THREE.SphereGeometry(3, 16, 16)),
@@ -174,6 +171,10 @@ export const world = {
       m.userData.sp = .2 + Math.random() * .3;
       this.scene.add(m); this.mist.push(m);
     }
+
+    this.vm = new THREE.Group();
+    this.vm.visible = false;
+    this.camera.add(this.vm);
     this._claws();
     this._registerFallbacks();
     this.clock = new THREE.Clock();
@@ -194,14 +195,10 @@ export const world = {
       uBody: { value: new THREE.Color(0x4e5347) },
     };
   },
-
   _veilMaterial(uniforms, skinning) {
-    return new THREE.ShaderMaterial({
-      uniforms, vertexShader: VEIL_VERT, fragmentShader: VEIL_FRAG,
-      toneMapped: false, skinning: !!skinning,
-    });
+    return new THREE.ShaderMaterial({ uniforms, vertexShader: VEIL_VERT, fragmentShader: VEIL_FRAG,
+      toneMapped: false, skinning: !!skinning });
   },
-
   _sizeVeil() {
     if (!this.rt) return;
     this.renderer.getDrawingBufferSize(this._res);
@@ -258,11 +255,52 @@ export const world = {
         const cl = new THREE.Mesh(geo('cC', () => new THREE.ConeGeometry(.035, .44, 5)), bone);
         cl.position.set((c - 1) * .09, -.26, 1.06); cl.rotation.x = Math.PI / 2.1; arm.add(cl);
       }
+      arm.userData.side = s;
       arm.position.set(s * .5, -.55, -.9); arm.rotation.z = s * .15;
       this.claws.add(arm); this.clawArms.push(arm);
     }
-    this.claws.visible = false;
-    this.camera.add(this.claws);
+    this.claws.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; } });
+    this.vm.add(this.claws);
+  },
+
+  setViewmodelEntity(entity) {
+    if (this.vmEntity === entity) return;
+    this.vmEntity = entity;
+    if (this.vmInst) { this.vm.remove(this.vmInst.root); this.vmInst = null; }
+    if (entity && assets.protos[entity]) {
+      const inst = assets.spawn(entity, { state: 'idle', slot: 0 });
+      inst.setAutoIdle(false);
+      inst.setLoop(true);
+      inst.solo('idle');
+      inst.root.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; } });
+      this.vm.add(inst.root);
+      this.vmInst = inst;
+      this.claws.visible = false;
+    } else {
+      this.claws.visible = true;
+    }
+  },
+
+  applyViewmodel(fp, swayX, swayY, bob) {
+    if (!this.vm) return;
+    this.vm.position.set(fp.x + swayX, fp.y + bob, fp.z);
+    this.vm.rotation.set(fp.pitch * Math.PI / 180 + swayY * .4,
+      fp.yaw * Math.PI / 180 + swayX * .6, fp.roll * Math.PI / 180, 'YXZ');
+    this.vm.scale.setScalar(fp.scale);
+    for (const arm of this.clawArms) arm.position.x = arm.userData.side * .5 * fp.spread;
+  },
+
+  setViewmode(on) { if (this.vm) this.vm.visible = !!on; },
+
+  swingViewmodel(k) {
+    const sw = Math.sin(k * Math.PI);
+    this.clawArms.forEach((a, i) => {
+      a.rotation.x = -sw * 1.3;
+      a.position.z = -.9 - sw * .5;
+      a.position.y = -.55 + sw * .25;
+      a.rotation.z = (i ? 1 : -1) * (.15 + sw * .3);
+    });
+    if (this.vmInst) this.vmInst.root.rotation.x = -sw * .35;
   },
 
   _registerFallbacks() {
@@ -486,7 +524,7 @@ export const world = {
     const mast = new THREE.Mesh(geo('gM', () => new THREE.CylinderGeometry(.06, .06, 3.4, 8)), std({ color: 0x333333, metalness: .6, roughness: .45 }));
     mast.position.y = 2.8; mast.castShadow = true; g.add(mast);
     const bulb = new THREE.Mesh(geo('gL', () => new THREE.SphereGeometry(.22, 12, 12)), std({ color: 0x151515, emissive: 0xd99a3c, emissiveIntensity: .6 }));
-    bulb.position.y = 4.5; g.add(bulb);
+    bulb.position.y = 4.5; bulb.userData.noVeil = true; g.add(bulb);
     g.userData.pistons = pistons; g.userData.bulb = bulb;
     return g;
   },
@@ -740,7 +778,6 @@ export const world = {
     const skin = std({ color: 0xc0a184, roughness: .74 });
     const hair = std({ color: 0x201a14, roughness: 1 });
     const boot = std({ color: 0x181610, roughness: .88 });
-    grp.userData.veilMats = [coat, trousers, skin, hair, boot];
     const hips = new THREE.Group(); hips.position.y = .85; grp.add(hips);
     const torso = new THREE.Mesh(geo('wT', () => new THREE.CylinderGeometry(.31, .27, .7, 12)), coat);
     torso.position.y = .4; torso.castShadow = torso.receiveShadow = true; hips.add(torso);
@@ -782,8 +819,7 @@ export const world = {
     const lampLight = this._lamp(new THREE.PointLight(0xffc27a, 5, 8, 2), 18);
     lampGrp.add(lampLight);
     lampGrp.position.set(.38, .34, -.16); hips.add(lampGrp);
-    grp.userData.hips = hips; grp.userData.head = head; grp.userData.limbs = limbs;
-    grp.userData.lamp = lampGrp; grp.userData.lampLight = lampLight; grp.userData.lampFire = fire;
+    Object.assign(grp.userData, { hips, head, limbs, lamp: lampGrp, lampLight, lampFire: fire });
     return grp;
   },
   _monster(kind) {
@@ -795,7 +831,6 @@ export const world = {
     const bone = std({ color: 0xb0aa98, roughness: .58 });
     const iron = std({ color: 0x454545, metalness: .88, roughness: .3 });
     const eyeMat = std({ color: 0xff5a4a, emissive: 0xff3a2a, emissiveIntensity: 4 });
-    grp.userData.veilMats = [flesh, dark, rags, bone, iron, eyeMat];
     grp.userData.bodyColor = hide;
     const hips = new THREE.Group(); hips.position.y = 1;
     hips.scale.setScalar(kind === 'kolotun' ? 1.16 : 1); grp.add(hips);
@@ -912,7 +947,6 @@ export const world = {
       u.aura.visible = killerView && !g.done;
       if (u.aura.visible) u.aura.material.opacity = .4 + .28 * Math.sin(t / 420);
     }
-
     this._reconcile(P.gates, snap.gates.map((_, i) => i), () => {
       const s = assets.spawn('gate');
       const light = this._lamp(new THREE.PointLight(0x8f2f2a, 5, 14, 2), 34);
@@ -934,7 +968,6 @@ export const world = {
       u.light.color.setHex(g.open ? 0x8fd14f : (snap.powered ? 0xd99a3c : 0x8f2f2a));
       u.light.intensity = g.open ? 14 : (snap.powered ? 7 : 3.4);
     });
-
     this._reconcile(P.pallets, snap.pallets.map(p => p.id), id => {
       const p = snap.pallets.find(x => x.id === id);
       const s = assets.spawn('pallet');
@@ -956,7 +989,6 @@ export const world = {
         m.userData.anim.play(p.state === 'down' ? 'down' : 'idle', 0);
       }
     }
-
     this._reconcile(P.traps, snap.traps.map(x => x.id), id => {
       const t2 = snap.traps.find(x => x.id === id);
       const s = assets.spawn('trap');
@@ -1003,7 +1035,6 @@ export const world = {
       m.userData.light.intensity = 4 + f * 2.4;
       m.userData.anim.update(1 / 60);
     }
-
     if (snap.hatch) {
       if (!this.hatch) {
         const s = assets.spawn('hatch');
@@ -1022,7 +1053,6 @@ export const world = {
       if (lid) lid.rotation.z = Math.sin(t / 900) * .05;
       this.hatch.userData.halo.material.opacity = .5 + .2 * Math.sin(t / 500);
     } else if (this.hatch) this.hatch.visible = false;
-
     for (const s of this.propInstances) if (s.update) s.update(1 / 60);
   },
 
@@ -1041,8 +1071,8 @@ export const world = {
     const grp = s.root;
     Object.assign(grp.userData, {
       key: `${team}|${monster || ''}`, team, phase: Math.random() * 6,
-      anim: s, custom: s.custom, height: s.height,
-      poseMode: 'stand', origMats: null, veilMats2: null,
+      anim: s, custom: s.custom, height: s.height, entity,
+      poseMode: 'stand', origMats: null,
     });
     const mats = [];
     grp.traverse(o => {
@@ -1118,7 +1148,10 @@ export const world = {
       q.material.opacity = Math.max(0, 1 - (now - m[2]) / 10) * .75;
     });
   },
-  clearScratch(slot) { const p = this.scratchPad[slot]; if (p) { this.scene.remove(p); delete this.scratchPad[slot]; } },
+  clearScratch(slot) {
+    const p = this.scratchPad[slot];
+    if (p) { this.scene.remove(p); delete this.scratchPad[slot]; }
+  },
   blood(slot, x, z) {
     let m = this.bloodPad[slot];
     if (!m) {
@@ -1128,7 +1161,10 @@ export const world = {
     }
     m.position.set(x, .02, z);
   },
-  clearBlood(slot) { const m = this.bloodPad[slot]; if (m) { this.scene.remove(m); delete this.bloodPad[slot]; } },
+  clearBlood(slot) {
+    const m = this.bloodPad[slot];
+    if (m) { this.scene.remove(m); delete this.bloodPad[slot]; }
+  },
   puff(x, z) {
     if (this.puffs.length > 24) return;
     const m = new THREE.Mesh(geo('puff', () => new THREE.PlaneGeometry(.34, .34)),
@@ -1214,15 +1250,18 @@ export const world = {
     }
     this.camLamp.intensity = o.lamp == null ? 1.2 : o.lamp;
     this.camLamp.color.setHex(o.lampColor == null ? 0xc3d2e6 : o.lampColor);
+
     for (const slot in this.rigs) {
       const rig = this.rigs[slot], c = this.contacts[slot];
       if (!c) continue;
-      c.visible = rig.visible && rig.userData.poseMode !== 'hook';
+      const mode = rig.userData.poseMode;
+      c.visible = rig.visible && mode !== 'hook' && mode !== 'carry';
       if (!c.visible) continue;
       c.position.set(rig.position.x, .022, rig.position.z);
-      const s = (rig.userData.team === 'killer' ? 1.25 : 1) * (rig.userData.poseMode === 'lie' ? 1.4 : 1);
+      const s = (rig.userData.team === 'killer' ? 1.25 : 1) * (mode === 'lie' ? 1.4 : 1);
       c.scale.setScalar(s);
     }
+
     const cp = this.camera.position, list = [];
     for (const l of this.lamps) {
       if (!l.parent || !l.parent.visible) { if (l.visible) l.visible = false; continue; }
@@ -1235,6 +1274,7 @@ export const world = {
       const on = i < 6 && d < (l.userData.reach || 24);
       if (l.visible !== on) l.visible = on;
     }
+    if (this.vmInst && this.vmInst.update) this.vmInst.update(dt);
   },
 
   render() {
@@ -1244,14 +1284,14 @@ export const world = {
         const r = this.rigs[k];
         if (r.userData.origMats && r.visible) { r.visible = false; hidden.push(r); }
       }
-      const coneWas = this.beamCone.visible, dustWas = this.beamDust.visible;
-      this.beamCone.visible = false; this.beamDust.visible = false;
+      const coneWas = this.beamCone.visible, dustWas = this.beamDust.visible, vmWas = this.vm.visible;
+      this.beamCone.visible = false; this.beamDust.visible = false; this.vm.visible = false;
       this.renderer.setRenderTarget(this.rt);
       this.renderer.clear();
       this.renderer.render(this.scene, this.camera);
       this.renderer.setRenderTarget(null);
       for (const r of hidden) r.visible = true;
-      this.beamCone.visible = coneWas; this.beamDust.visible = dustWas;
+      this.beamCone.visible = coneWas; this.beamDust.visible = dustWas; this.vm.visible = vmWas;
     }
     this.renderer.render(this.scene, this.camera);
   },

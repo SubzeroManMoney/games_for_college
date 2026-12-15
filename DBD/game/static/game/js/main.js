@@ -6,12 +6,14 @@ import { world } from './world.js';
 import { ui } from './ui.js';
 import { editor } from './editor.js';
 import { studio } from './studio.js';
+import { admin } from './admin.js';
 
 const THREE = window.THREE;
 const S_RUN = 4.2, S_WALK = 2.4, S_CROUCH = 1.2, S_CRAWL = .9;
-const K_BASE = 4.35, K_CARRY = 3.9, VEIL_V = 5.6;
+const K_BASE = 4.35, K_CARRY = 3.9, VEIL_V = 6.1;
 const BODY_R = .5;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rad = d => d * Math.PI / 180;
 
 let snap = null, me = null, myRig = null, lastVersion = -1, phase = '';
 let yaw = 0, pitch = .16, vaultSeen = -1;
@@ -23,11 +25,15 @@ let holdPrev = false, powerPrev = false, swingAt = 0, stepAt = 0;
 let sendAt = 0, shake = 0, beatAt = 0, swingAnim = 0, wasSwinging = false;
 let rayAt = 0, fpsAcc = 0, fpsN = 0, fps = 0, started = false;
 let loopRunning = false, lastDX = 0, lastDZ = 0, localSpeed = 0, localMoving = false;
-let autoLockAt = 0, mapKey = '', viewMode = 'auto';
+let autoLockAt = 0, mapKey = '', viewMode = 'auto', sceneDirtyAt = 0;
+let vmSwayX = 0, vmSwayY = 0, animTagAt = 0;
+let animTagOn = localStorage.getItem('morok.animtag') === '1';
 const freeCam = { pos: new THREE.Vector3(), yaw: 0, pitch: .12, on: false };
 const tmp = new THREE.Vector3(), ray = new THREE.Raycaster();
 const beamOrigin = new THREE.Vector3(), beamDir = new THREE.Vector3();
 const canvas = document.getElementById('stage');
+const animTag = document.getElementById('animTag');
+const devUi = document.getElementById('devUi');
 
 const look = { locked: false, want: false, dragging: false, fallback: false, fails: 0, retryAt: 0, releaseByUs: false };
 
@@ -36,10 +42,10 @@ world.init(canvas);
 world.setQuality('high');
 editor.init();
 studio.init();
+admin.init();
 ui.soundState(true); ui.lanternState(true); ui.lockState(false);
 ui.sensState(1); ui.beamState(1); ui.exposureState(1.05); ui.veilState(1);
-const savedRoom = localStorage.getItem('morok.room');
-if (savedRoom) ui.el.inRoom.value = savedRoom;
+if (localStorage.getItem('morok.room')) ui.el.inRoom.value = localStorage.getItem('morok.room');
 
 const PRELOAD = ['survivor', 'monster_morok', 'monster_kapkan', 'monster_kolotun',
   'generator', 'pallet', 'locker', 'chest', 'totem', 'totem_hex', 'hook', 'hatch',
@@ -63,6 +69,76 @@ const isHost = () => !!snap && snap.host_slot === snap.my_slot;
 const killerMe = () => !!me && me.team === 'killer';
 const firstPerson = () => killerMe() && viewMode === 'auto' && !freeCam.on;
 const showSelf = () => !killerMe() || viewMode !== 'auto' || freeCam.on;
+const overlayOpen = () => settingsOpen || studioOpen || editorOpen || admin.open;
+const monsterEntity = () => 'monster_' + ((me && me.monster) || 'morok');
+
+function syncJoinBox() {
+  const joined = !!(snap && me);
+  ui.el.joinBox.hidden = joined;
+  const btn = document.getElementById('btnJoin');
+  if (btn) btn.disabled = joined || started;
+}
+
+function restoreScreen() {
+  if (overlayOpen()) return;
+  if (!snap || !phase) { ui.show('scLobby'); syncJoinBox(); return; }
+  route(phase, true);
+}
+
+function syncStudioLock() {
+  const allowed = admin.can('models');
+  assets.setAdminToken(allowed ? admin.token : null);
+  studio.setLocked(!allowed);
+}
+admin.onToast = (t, k) => ui.toast(t, k);
+admin.onAuth = () => syncStudioLock();
+admin.onClose = () => restoreScreen();
+admin.onOpenStudio = () => { admin.hide(); openStudio(); };
+syncStudioLock();
+
+function paintDevUi() {
+  if (!devUi) return;
+  const b = devUi.querySelector('[data-devui="animtag"]');
+  if (b) b.classList.toggle('act', animTagOn);
+}
+function toggleAnimTag() {
+  if (!isHost()) { ui.toast('Отладку анимаций включает хост'); return; }
+  animTagOn = !animTagOn;
+  localStorage.setItem('morok.animtag', animTagOn ? '1' : '0');
+  paintDevUi();
+  ui.toast(animTagOn ? 'Названия анимаций показаны' : 'Названия анимаций скрыты', 'info');
+  if (!animTagOn && animTag) animTag.hidden = true;
+}
+if (devUi) devUi.onclick = e => {
+  const b = e.target.closest('[data-devui]');
+  if (b && b.dataset.devui === 'animtag') toggleAnimTag();
+};
+paintDevUi();
+
+function drawAnimTag(now) {
+  if (!animTag) return;
+  const show = animTagOn && isHost() && snap && snap.phase === 'trial' && !overlayOpen();
+  animTag.hidden = !show;
+  if (!show) return;
+  if (now - animTagAt < 140) return;
+  animTagAt = now;
+  let html = '<b>АНИМАЦИИ</b>';
+  for (const p of snap.people) {
+    const rig = world.rigs[p.slot];
+    if (!rig) continue;
+    const a = rig.userData.anim;
+    const info = a && a.info ? a.info() : null;
+    const state = rig.userData.dbgState || '—';
+    const clip = info && info.source ? info.source : (rig.userData.custom ? '—' : 'процедурная');
+    const t = info ? `${info.time.toFixed(2)}/${info.duration.toFixed(2)}` : '';
+    html += `<div class="animRow${p.me ? ' me' : ''}${rig.visible ? '' : ' off'}">
+      <span class="an">${ui.esc(p.nick)}</span>
+      <span class="as">${ui.esc(state)}</span>
+      <span class="ac">${ui.esc(clip)}</span>
+      <span class="at">${t}</span></div>`;
+  }
+  animTag.innerHTML = html;
+}
 
 function setView(mode) {
   if (!isHost()) { ui.toast('Вид меняет только хост'); return; }
@@ -104,7 +180,6 @@ ui.el.setFull.onclick = () => {
 };
 ui.el.setResume.onclick = () => { closeSettings(); requestLock(true); };
 ui.el.setLeave.onclick = () => { localStorage.removeItem('morok.pid'); location.reload(); };
-ui.el.setStudio.onclick = openStudio;
 ui.el.setEditor.onclick = openEditor;
 document.getElementById('btnSettings').onclick = openSettings;
 document.getElementById('btnEditor').onclick = openEditor;
@@ -118,24 +193,23 @@ ui.el.btnPick.onclick = () => {
   if (snap.killer_pick != null) ui.el.pickWho.value = snap.killer_pick;
   ui.show('scPick');
 };
-document.getElementById('pickOk').onclick = () => { net.send({ type: 'pick_killer', slot: parseInt(ui.el.pickWho.value, 10) }); backFromPick(); };
-document.getElementById('pickRand').onclick = () => { net.send({ type: 'pick_killer', slot: null }); backFromPick(); };
-document.getElementById('pickClose').onclick = backFromPick;
-function backFromPick() { ui.show(phase === 'lobby' ? 'scLobby' : null); }
+document.getElementById('pickOk').onclick = () => { net.send({ type: 'pick_killer', slot: parseInt(ui.el.pickWho.value, 10) }); restoreScreen(); };
+document.getElementById('pickRand').onclick = () => { net.send({ type: 'pick_killer', slot: null }); restoreScreen(); };
+document.getElementById('pickClose').onclick = restoreScreen;
 ui.el.btnRematch.onclick = () => net.send({ type: 'rematch' });
 document.getElementById('btnReload').onclick = () => location.reload();
 ui.el.diffRow.onclick = e => { const d = e.target.closest('[data-diff]'); if (d) net.send({ type: 'difficulty', value: d.dataset.diff }); };
 ui.el.devTab.onclick = () => {
   devOpen = !devOpen;
   ui.el.devBox.hidden = !devOpen;
-  if (devOpen && snap && me) { ui.devPanel(snap, me, fps); ui.viewState(viewMode, isHost(), killerMe()); }
+  if (devOpen && snap && me) { ui.devPanel(snap, me, fps); ui.viewState(viewMode, isHost(), killerMe()); paintDevUi(); }
 };
 ui.el.devClose.onclick = () => { devOpen = false; ui.el.devBox.hidden = true; };
 ui.el.devBody.onclick = e => { const b = e.target.closest('[data-dev]'); if (b) net.send({ type: 'dev', action: b.dataset.dev }); };
 ui.el.devView.onclick = e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); };
 
 function openSettings() {
-  if (studioOpen || editorOpen) return;
+  if (studioOpen || editorOpen || admin.open) return;
   settingsOpen = true;
   ui.show('scSettings');
   ui.cue(false);
@@ -144,19 +218,22 @@ function openSettings() {
 function closeSettings() {
   if (!settingsOpen) return;
   settingsOpen = false;
-  route(phase, true);
+  restoreScreen();
 }
 function openStudio() {
+  if (!admin.can('models')) { ui.toast('Нужен вход в админку с правом «Модели» (Ctrl+Shift+A)'); return; }
   settingsOpen = false; studioOpen = true;
   ui.show('scStudio'); releaseLock();
   studio.onToast = (t, k) => ui.toast(t, k);
-  studio.onChange = () => { if (snap) rebuildScene(); };
+  studio.onChange = () => { sceneDirtyAt = performance.now(); };
+  syncStudioLock();
   refreshStudio();
+  showStudioTab('transform');
 }
 function closeStudio() {
   studioOpen = false;
   studio.close();
-  route(phase, true);
+  restoreScreen();
 }
 async function refreshStudio() {
   ui.el.paneStatus.innerHTML = '<p>Читаю папки…</p>';
@@ -179,7 +256,8 @@ function showStudioTab(tab) {
     ['folders', 'paneFolders'], ['manual', 'paneManual'], ['config', 'paneConfig']]) {
     ui.el[pane].hidden = t !== tab;
   }
-  if (tab === 'transform') studio.open(); else studio.close();
+  if (tab === 'transform') { studio.open(); setTimeout(() => studio.resize(), 30); }
+  else studio.close();
 }
 ui.el.studioClose.onclick = closeStudio;
 ui.el.studioReload.onclick = refreshStudio;
@@ -187,6 +265,7 @@ ui.el.studioApply.onclick = async () => {
   ui.loading('Перезагрузка моделей', 0);
   assets.reset();
   try { await assets.fetchManifest(); await assets.preload(PRELOAD); } catch (e) { /* заглушки */ }
+  world.setViewmodelEntity('');
   rebuildScene();
   ui.loading('', null);
   ui.toast('Модели применены к сцене', 'good');
@@ -199,17 +278,18 @@ document.querySelector('.studioTabs').onclick = e => {
 };
 
 function openEditor() {
+  if (admin.open) return;
   settingsOpen = false; editorOpen = true;
   ui.show('scEditor'); releaseLock();
   editor.onToast = (t, k) => ui.toast(t, k);
-  editor.onClose = () => { editorOpen = false; route(phase, true); };
+  editor.onClose = () => { editorOpen = false; restoreScreen(); };
   editor.onApply = (W, warns) => {
     if (!isHost()) { ui.toast('Применять карту может только хост'); return; }
     if (snap.phase !== 'lobby' && snap.phase !== 'prep') { ui.toast('Карта меняется в лобби или на отсчёте'); return; }
     net.send({ type: 'set_map', world: W });
     ui.toast(warns.length ? `Карта применена, замечаний: ${warns.length}` : 'Карта применена к болоту', warns.length ? 'info' : 'good');
     editorOpen = false;
-    route(phase, true);
+    restoreScreen();
   };
   editor.open(snap ? snap.world : null);
 }
@@ -222,6 +302,7 @@ function rebuildScene() {
   if (world.hatch) { world.scene.remove(world.hatch); world.hatch = null; }
   if (snap) { world.rebuildMap(snap); mapKey = JSON.stringify(snap.world); absorb(snap); }
   lastVersion = -1;
+  sceneDirtyAt = 0;
 }
 
 function enter() {
@@ -235,10 +316,43 @@ function enter() {
   if (!loopRunning) { loopRunning = true; requestAnimationFrame(frame); }
 }
 
-net.onJoined = s => { document.getElementById('joinBox').hidden = true; absorb(s); route(s.phase); };
+function backToEntrance(msg) {
+  started = false;
+  snap = null; me = null; myRig = null; phase = ''; lastVersion = -1; mapKey = '';
+  freeCam.on = false; viewMode = 'auto';
+  settingsOpen = false; studioOpen = false; editorOpen = false;
+  studio.close();
+  world.setViewmodelEntity('');
+  for (const k of Object.keys(world.rigs)) world.dropRig(+k);
+  ui.show('scLobby');
+  ui.el.roster.hidden = true;
+  ui.el.mapLine.hidden = true;
+  ui.el.hostTools.hidden = true;
+  if (animTag) animTag.hidden = true;
+  syncJoinBox();
+  if (msg) ui.toast(msg, 'info');
+}
+
+net.onOpen = () => {
+  const nav = navigator;
+  net.send({
+    type: 'hello',
+    device: {
+      platform: nav.platform || '',
+      screen: `${screen.width}×${screen.height}`,
+      lang: nav.language || '',
+      tz: (Intl.DateTimeFormat().resolvedOptions() || {}).timeZone || '',
+      cores: nav.hardwareConcurrency || '',
+      touch: ('ontouchstart' in window) ? 'да' : 'нет',
+    },
+  });
+};
+net.onJoined = s => { absorb(s); route(s.phase); syncJoinBox(); };
 net.onState = s => { if (s.version === lastVersion) return; lastVersion = s.version; absorb(s); route(s.phase); };
-net.onFail = msg => { started = false; document.getElementById('btnJoin').disabled = false; ui.show('scLobby'); ui.toast(msg); };
-net.onLost = msg => { if (msg) ui.toast(msg); else { localStorage.removeItem('morok.pid'); location.reload(); } };
+net.onFail = msg => { started = false; syncJoinBox(); ui.show('scLobby'); ui.toast(msg); };
+net.onLost = () => { localStorage.removeItem('morok.pid'); backToEntrance('Сессия потеряна. Войдите снова.'); };
+net.onBlocked = msg => backToEntrance(msg);
+net.onRoomClosed = reason => backToEntrance('Комната закрыта: ' + reason);
 net.onSound = (name, x, z) => {
   audio.play(name, x, z, me);
   const map = {
@@ -250,8 +364,7 @@ net.onSound = (name, x, z) => {
     break: ['Паллета сломана.', 'bad'], trap_hit: ['Капкан сработал.', 'bad'],
     trap_off: ['Капкан снят.', 'good'], locker_grab: ['Монстр вытащил из шкафа.', 'bad'],
     chest: ['Сундук открыт.', 'good'], totem: ['Тотем очищен.', 'good'],
-    hatch: ['Открылся люк.', 'good'],
-    trial_begin: ['Испытание началось. Мышь захватывается.', ''],
+    hatch: ['Открылся люк.', 'good'], trial_begin: ['Испытание началось.', ''],
   };
   if (map[name]) { ui.note(map[name][0], map[name][1]); if (name !== 'trial_begin') ui.toast(map[name][0], map[name][1]); }
   if (name === 'noise') ui.addPing(x, z);
@@ -270,6 +383,8 @@ function absorb(s) {
   mapKey = JSON.stringify(s.world);
   if (prevMap && prevMap !== mapKey) { rebuildScene(); return; }
   if (!isHost() && (viewMode !== 'auto' || freeCam.on)) { viewMode = 'auto'; freeCam.on = false; }
+  if (!isHost() && animTagOn && animTag) animTag.hidden = true;
+  world.setViewmodelEntity(killerMe() ? monsterEntity() : '');
   const kview = s.my_team === 'killer' || (me && me.reveal);
   world.sync(s, kview);
   const alive = new Set(s.people.map(p => p.slot));
@@ -280,10 +395,7 @@ function absorb(s) {
     const key = `${p.team}|${p.monster || ''}`;
     if (rig && rig.userData.key !== key) { world.dropRig(p.slot); rig = null; }
     if (!rig) { rig = world.rig(p.team, p.slot, p.monster); world.rigs[p.slot] = rig; }
-    Object.assign(rig.userData, {
-      nick: p.nick, role: p.team, hp: p.hp, hooked: p.hooked, caught: p.caught,
-      crawlScale: p.crawling ? .7 : 1,
-    });
+    Object.assign(rig.userData, { nick: p.nick, role: p.team, hp: p.hp, hooked: p.hooked, caught: p.caught });
     const hidden = p.dead || p.escaped || p.locker >= 0;
     if (hidden) {
       rig.visible = false;
@@ -314,11 +426,14 @@ function absorb(s) {
   }
   world.markVeil(anyVeil);
   ui.viewState(viewMode, isHost(), killerMe());
+  paintDevUi();
+  syncJoinBox();
 }
 
 function route(next, force) {
-  if (studioOpen || settingsOpen || editorOpen) return;
-  if (next === phase && !force) { if (next === 'lobby') ui.lobby(snap); return; }
+  if (overlayOpen()) return;
+  if (!next) { ui.show('scLobby'); syncJoinBox(); return; }
+  if (next === phase && !force) { if (next === 'lobby') { ui.lobby(snap); syncJoinBox(); } return; }
   const changed = next !== phase;
   const wasPrep = phase === 'prep';
   phase = next;
@@ -339,13 +454,23 @@ function route(next, force) {
     ui.show(null);
     if (changed) seedCamera();
     audio.tension(0);
-    if (snap) { ui.trial(snap, fps); ui.viewState(viewMode, isHost(), killerMe()); }
+    if (snap) { ui.trial(snap, fps); ui.viewState(viewMode, isHost(), killerMe()); paintDevUi(); }
     if (changed && wasPrep) autoLockAt = performance.now();
     requestLock(false);
   } else if (next === 'over') {
     ui.show('scOver'); ui.over(snap); audio.tension(0); releaseLock();
     freeCam.on = false; viewMode = 'auto';
   }
+  syncJoinBox();
+}
+
+/** Полный сброс ориентации: هیچ остаточного крена от lookAt не остаётся. */
+function aimCamera(pitchRad, yawRad) {
+  const cam = world.camera;
+  cam.up.set(0, 1, 0);
+  cam.rotation.order = 'YXZ';
+  cam.rotation.set(pitchRad, yawRad, 0, 'YXZ');
+  cam.quaternion.setFromEuler(cam.rotation);
 }
 
 function seedCamera() {
@@ -355,10 +480,8 @@ function seedCamera() {
   vaultSeen = me.vault_seq;
   const t = myRig.position;
   if (firstPerson()) {
-    world.camera.rotation.order = 'YXZ';
-    world.camera.rotation.y = yaw + Math.PI;
-    world.camera.rotation.x = -pitch;
     world.camera.position.set(t.x, t.y + 2.3, t.z);
+    aimCamera(-pitch, yaw + Math.PI);
   } else {
     world.camera.position.set(t.x - Math.sin(yaw) * 4.2, t.y + 2.1, t.z - Math.cos(yaw) * 4.2);
     world.camera.lookAt(t.x, t.y + 1.5, t.z);
@@ -371,7 +494,7 @@ function releaseLock() {
   document.exitPointerLock();
 }
 function requestLock(fromButton) {
-  if (look.locked || phase !== 'trial') return;
+  if (look.locked || phase !== 'trial' || overlayOpen()) return;
   look.want = true;
   let p = null;
   try { p = canvas.requestPointerLock({ unadjustedMovement: true }); }
@@ -391,7 +514,7 @@ function lockFailed(fromButton) {
   if (look.fails >= 3) {
     look.fallback = true;
     ui.toast('Автозахват недоступен. Кликните по обзору или держите ЛКМ.', 'info');
-    if (fromButton) { settingsOpen = false; route(phase, true); }
+    if (fromButton) { settingsOpen = false; restoreScreen(); }
   }
 }
 document.addEventListener('pointerlockerror', () => lockFailed(false));
@@ -400,15 +523,15 @@ document.addEventListener('pointerlockchange', () => {
   ui.lockState(look.locked);
   if (look.locked) {
     look.fails = 0; look.fallback = false; look.want = false; autoLockAt = 0;
-    if (settingsOpen) { settingsOpen = false; route(phase, true); }
+    if (settingsOpen) { settingsOpen = false; restoreScreen(); }
     ui.cue(false);
   } else {
     mdx = 0; mdy = 0;
     const ours = look.releaseByUs;
     look.releaseByUs = false;
-    if (!ours && phase === 'trial' && !studioOpen && !editorOpen) openSettings();
+    if (!ours && phase === 'trial' && !overlayOpen()) openSettings();
   }
-  ui.el.hint.hidden = look.locked || !snap || snap.phase !== 'trial' || studioOpen || settingsOpen || editorOpen;
+  ui.el.hint.hidden = look.locked || !snap || snap.phase !== 'trial' || overlayOpen();
 });
 
 function sendSkill() {
@@ -432,23 +555,37 @@ function killerSwing(held) {
 const canLook = () => look.locked || (look.fallback && look.dragging);
 
 addEventListener('keydown', e => {
-  if (editorOpen || studioOpen) return;
-  if (e.code === 'Escape') {
+  if (e.ctrlKey && e.shiftKey && (e.code === 'KeyA' || e.key === 'A' || e.key === 'a')) {
     e.preventDefault();
-    if (settingsOpen) { closeSettings(); requestLock(true); return; }
-    if (phase === 'trial' || phase === 'lobby' || phase === 'over') openSettings();
+    if (studioOpen) closeStudio();
+    if (editorOpen) { editor.close(); editorOpen = false; }
+    settingsOpen = false;
+    releaseLock();
+    admin.toggle();
+    if (!admin.open) restoreScreen();
     return;
   }
-  if (settingsOpen) return;
+  if (e.code === 'Escape') {
+    e.preventDefault();
+    if (admin.open) { admin.hide(); restoreScreen(); return; }
+    if (studioOpen) { closeStudio(); return; }
+    if (editorOpen) { editor.close(); editorOpen = false; restoreScreen(); return; }
+    if (settingsOpen) { closeSettings(); requestLock(true); return; }
+    if (phase === 'trial' || phase === 'lobby' || phase === 'over' || !phase) openSettings();
+    return;
+  }
+  if (overlayOpen()) return;
   keys[e.code] = true;
   if (phase === 'trial' && !look.locked && !look.fallback && e.code !== 'Tab') requestLock(false);
   if (e.code === 'Space') {
     e.preventDefault();
+    if (freeCam.on) return;
     if (ui.skillOn) sendSkill();
-    else if (snap && snap.phase === 'trial' && killerMe() && canLook() && !freeCam.on) killerSwing(0);
+    else if (snap && snap.phase === 'trial' && killerMe() && canLook()) killerSwing(0);
   }
   if (e.code === 'KeyF' && me && me.team === 'survivor' && !freeCam.on) { lantern = !lantern; ui.lanternState(lantern); }
   if (e.code === 'KeyV' && phase === 'trial') cycleView();
+  if (e.code === 'KeyN' && phase === 'trial') toggleAnimTag();
   if (e.code === 'KeyC' && phase === 'trial') { if (freeCam.on) setView(killerMe() ? 'auto' : 'third'); else setView('free'); }
   if (e.code.startsWith('Arrow')) e.preventDefault();
 });
@@ -457,19 +594,19 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; look.dra
 addEventListener('mousemove', e => {
   ndc.x = (e.clientX / innerWidth) * 2 - 1;
   ndc.y = -(e.clientY / innerHeight) * 2 + 1;
-  if (settingsOpen || studioOpen || editorOpen) return;
+  if (overlayOpen()) return;
   if (!canLook()) return;
   if (snap && (snap.phase === 'trial' || snap.phase === 'prep')) { mdx += e.movementX || 0; mdy += e.movementY || 0; }
 });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
-  if (!snap || studioOpen || settingsOpen || editorOpen) return;
+  if (!snap || overlayOpen()) return;
   if (snap.phase !== 'trial' && snap.phase !== 'prep') return;
   if (e.button === 0) look.dragging = true;
   if (snap.phase === 'prep') return;
   if (!look.locked && !look.fallback) { requestLock(false); return; }
   if (e.button !== 0) return;
-  if (ui.skillOn) { sendSkill(); return; }
+  if (ui.skillOn && !freeCam.on) { sendSkill(); return; }
   if (killerMe() && !freeCam.on) swingAt = performance.now();
 });
 addEventListener('mouseup', e => {
@@ -541,9 +678,8 @@ function promptFor() {
   if (freeCam.on) return K('СВОБОДНАЯ КАМЕРА · WASD · SPACE вверх · CTRL вниз · SHIFT быстрее', 'C');
   if (me.locker >= 0) return K('ВЫЙТИ ИЗ ШКАФА', 'E');
   if (me.channel) {
-    const t = { break: 'ЛОМАЕМ ПАЛЛЕТУ', vault: 'ПЕРЕЛЕЗАЕМ', disarm: 'СНИМАЕМ КАПКАН',
-      chest: 'ОТКРЫВАЕМ СУНДУК', totem: 'ОЧИЩАЕМ ТОТЕМ' }[me.channel.kind] || '…';
-    return K(t, null);
+    return K({ break: 'ЛОМАЕМ ПАЛЛЕТУ', vault: 'ПЕРЕЛЕЗАЕМ', disarm: 'СНИМАЕМ КАПКАН',
+      chest: 'ОТКРЫВАЕМ СУНДУК', totem: 'ОЧИЩАЕМ ТОТЕМ' }[me.channel.kind] || '…', null);
   }
   const near = (arr, r) => arr.find(o => Math.hypot(o.x - me.x, o.z - me.z) < r);
   if (me.team === 'survivor') {
@@ -601,7 +737,7 @@ function promptFor() {
 }
 
 function hoverPlate(now) {
-  if (!snap || snap.phase !== 'trial' || studioOpen || settingsOpen || editorOpen) { ui.plate(null); return; }
+  if (!snap || snap.phase !== 'trial' || overlayOpen()) { ui.plate(null); return; }
   if (now - rayAt < 110) return;
   rayAt = now;
   ray.setFromCamera(look.locked ? { x: 0, y: 0 } : ndc, world.camera);
@@ -642,22 +778,34 @@ function animStateFor(p, movingLocal, speedLocal) {
   return 'walk';
 }
 
-function applyPose(rig, p, hangY, lieY) {
+function applyBodyPose(rig, p, hangY, lieY) {
   const u = rig.userData, anim = u.anim, L = u.limbs;
   const hasDown = anim && (anim.has('down') || anim.has('crawl'));
   const hasHook = anim && anim.has('hooked');
+  const hasCarried = anim && anim.has('carried');
   if (p.hooked) {
     u.poseMode = 'hook';
     rig.scale.set(1, 1, 1);
     rig.position.y = hasHook ? 0 : Math.max(.4, hangY - (u.height || 1.85) * .74);
-    rig.rotation.x = hasHook ? 0 : .16;
-    rig.rotation.z = hasHook ? 0 : Math.sin(performance.now() / 1400) * .05;
+    rig.rotation.set(hasHook ? 0 : .16, rig.rotation.y, hasHook ? 0 : Math.sin(performance.now() / 1400) * .05, 'YXZ');
     if (!hasHook && L) {
       L.armL.rotation.set(-2.5, 0, .35); L.armR.rotation.set(-2.5, 0, -.35);
       L.elL.rotation.x = -.3; L.elR.rotation.x = -.3;
       L.legL.rotation.set(.18, 0, .06); L.legR.rotation.set(.1, 0, -.06);
       L.knL.rotation.x = .34; L.knR.rotation.x = .22;
       if (u.head) u.head.rotation.x = .5;
+    }
+    return;
+  }
+  if (p.carried) {
+    u.poseMode = 'carry';
+    rig.scale.set(1, 1, 1);
+    if (!hasCarried && L) {
+      L.armL.rotation.set(-.9, 0, .5); L.armR.rotation.set(-.9, 0, -.5);
+      L.elL.rotation.x = -.8; L.elR.rotation.x = -.8;
+      L.legL.rotation.set(.35, 0, .1); L.legR.rotation.set(.2, 0, -.1);
+      L.knL.rotation.x = .6; L.knR.rotation.x = .45;
+      if (u.head) u.head.rotation.x = .35;
     }
     return;
   }
@@ -686,6 +834,19 @@ function applyPose(rig, p, hangY, lieY) {
   }
 }
 
+function applyCarryOffset(rig, p) {
+  const carrier = snap.people.find(q => q.slot === p.carrier_slot);
+  const ent = 'monster_' + (p.carrier_monster || (carrier && carrier.monster) || 'morok');
+  const c = assets.carry(ent);
+  const cyaw = carrier ? carrier.yaw : p.yaw;
+  const s = Math.sin(cyaw), co = Math.cos(cyaw);
+  const bx = carrier ? carrier.x : p.x, bz = carrier ? carrier.z : p.z;
+  rig.position.x = bx + c.ox * co + c.oz * s;
+  rig.position.z = bz - c.ox * s + c.oz * co;
+  rig.position.y = c.oy;
+  rig.rotation.set(rad(c.pitch), cyaw + Math.PI + rad(c.yaw), rad(c.roll), 'YXZ');
+}
+
 function safe(label, fn) {
   try { fn(); } catch (err) {
     if (!safe._seen) safe._seen = {};
@@ -694,10 +855,24 @@ function safe(label, fn) {
 }
 
 function step(dt) {
-  if (!snap) return;
   const cam = world.camera;
-  const paused = settingsOpen || studioOpen || editorOpen;
+  const paused = overlayOpen();
   const now = performance.now();
+  if (sceneDirtyAt && now - sceneDirtyAt > 240 && snap) rebuildScene();
+  if (!snap) {
+    const a = now / 7000;
+    cam.position.set(50 + Math.cos(a) * 26, 11, 50 + Math.sin(a) * 26);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(50, 1.6, 50);
+    world.setViewmode(false);
+    safe('world', () => world.step(paused ? 0 : dt, cam.position, {
+      beam: { on: true, origin: cam.position, dir: cam.getWorldDirection(beamDir), gain: 1.1,
+        color: 0xbcd0e8, angle: .8, penumbra: .85, distance: 28 },
+      lamp: 1.1, lampColor: 0xa8bcd8,
+    }));
+    if (animTag) animTag.hidden = true;
+    return;
+  }
 
   if (phase === 'trial' && !look.locked && !look.fallback && !paused
       && autoLockAt && now - autoLockAt < 4000 && now > look.retryAt) {
@@ -717,12 +892,15 @@ function step(dt) {
       pitch = clamp(pitch + ly, -.35, .85);
     }
   }
+  vmSwayX += (clamp(-lx * 6, -.06, .06) - vmSwayX) * Math.min(1, dt * 9);
+  vmSwayY += (clamp(-ly * 6, -.05, .05) - vmSwayY) * Math.min(1, dt * 9);
 
   const inLocker = me && me.locker >= 0;
   let beamOn = false, beamGain = 1, beamColor = 0xffdcae, beamAngle = .4, beamPen = .58, beamDist = 30;
   let lamp = 1.2, lampColor = 0xc3d2e6, beamGlow = 0;
   localSpeed = 0; localMoving = false;
   let focus = myRig ? myRig.position : null;
+  world.setViewmode(false);
 
   if (snap.phase === 'trial' && myRig && me && !me.dead && !me.escaped && !paused) {
     const active = canLook() && !freeCam.on;
@@ -740,7 +918,7 @@ function step(dt) {
       let base;
       if (me.blinded) base = K_BASE * .45;
       else if (me.veil === 'on') base = VEIL_V;
-      else if (me.veil === 'entering') base = K_BASE * 1.05;
+      else if (me.veil === 'entering') base = K_BASE * 1.08;
       else if (me.veil === 'exiting') base = K_BASE * .45;
       else if (snap.people.some(p => p.carried_by_me)) base = K_CARRY * 1.12;
       else base = K_BASE + (me.bloodlust || 0);
@@ -761,12 +939,13 @@ function step(dt) {
     myRig.rotation.y = yaw + Math.PI;
     localSpeed = Math.hypot(myRig.position.x - px, myRig.position.z - pz) / Math.max(dt, 1e-4);
     localMoving = localSpeed > .35;
-    applyPose(myRig, me, snap.hang_y || 2.74, snap.lie_y || .34);
+    applyBodyPose(myRig, me, snap.hang_y || 2.74, snap.lie_y || .34);
+    if (me.carried) applyCarryOffset(myRig, me);
     if (localMoving && me.running && !inLocker && me.hp > 0) {
       stepAt -= dt;
       if (stepAt <= 0) { stepAt = .32; world.puff(myRig.position.x, myRig.position.z); }
     }
-    if (me.x !== undefined) {
+    if (me.x !== undefined && !me.carried) {
       const err = Math.hypot(me.x - myRig.position.x, me.z - myRig.position.z);
       if (err > 1.6 || me.vaulting || me.rushing || inLocker || freeCam.on) {
         myRig.position.x = me.x; myRig.position.z = me.z;
@@ -776,6 +955,11 @@ function step(dt) {
       }
     }
     const t = myRig.position;
+    const bob = localMoving ? Math.sin(now / 140) * .035 : 0;
+
+    if (me.swinging && !wasSwinging) swingAnim = 1;
+    wasSwinging = !!me.swinging;
+    swingAnim = Math.max(0, swingAnim - dt * 3.4);
 
     if (freeCam.on) {
       const boost = (keys.ShiftLeft || keys.ShiftRight) ? 2.6 : 1;
@@ -790,54 +974,41 @@ function step(dt) {
       freeCam.pos.x = clamp(freeCam.pos.x, -6, snap.size + 6);
       freeCam.pos.z = clamp(freeCam.pos.z, -6, snap.size + 6);
       freeCam.pos.y = clamp(freeCam.pos.y, .35, 46);
-      cam.rotation.order = 'YXZ';
-      cam.rotation.y = freeCam.yaw + Math.PI;
-      cam.rotation.x = -freeCam.pitch;
       cam.position.copy(freeCam.pos);
-      world.claws.visible = false;
+      aimCamera(-freeCam.pitch, freeCam.yaw + Math.PI);
       beamOn = true; beamGain = .9; beamColor = 0xbcd0e8; beamAngle = .8; beamPen = .85; beamDist = 26;
       lamp = 1.1; lampColor = 0xa8bcd8;
       focus = cam.position;
       localMoving = false; localSpeed = 0;
     } else if (inLocker) {
-      cam.rotation.order = 'YXZ';
-      cam.rotation.y = yaw + Math.PI; cam.rotation.x = -pitch * .5;
       cam.position.set(t.x, 1.55, t.z);
-      world.claws.visible = false; beamOn = false; lamp = .25;
+      aimCamera(-pitch * .5, yaw + Math.PI);
+      beamOn = false; lamp = .25;
     } else if (firstPerson()) {
-      const bob = localMoving ? Math.sin(now / 140) * .035 : 0;
       const eyeY = me.hp === 0 ? .55 : 2.3;
-      cam.rotation.order = 'YXZ';
-      cam.rotation.y = yaw + Math.PI; cam.rotation.x = -pitch;
       cam.position.set(t.x + Math.sin(yaw) * .2, t.y + eyeY + bob, t.z + Math.cos(yaw) * .2);
-      world.claws.visible = me.veil === 'off' && !myRig.userData.custom;
-      if (me.swinging && !wasSwinging) swingAnim = 1;
-      wasSwinging = !!me.swinging;
-      swingAnim = Math.max(0, swingAnim - dt * 3.4);
-      const sw = Math.sin(swingAnim * Math.PI);
-      world.clawArms.forEach((a, i) => {
-        a.rotation.x = -sw * 1.3; a.position.z = -.9 - sw * .5;
-        a.position.y = -.55 + sw * .25; a.rotation.z = (i ? 1 : -1) * (.15 + sw * .3);
-      });
+      aimCamera(-pitch, yaw + Math.PI);
+      const fp = assets.fp(monsterEntity());
+      world.setViewmode(me.veil !== 'on');
+      world.applyViewmodel(fp, vmSwayX * fp.sway, vmSwayY * fp.sway, bob * fp.bob);
+      world.swingViewmodel(swingAnim);
       beamOn = true; beamGain = me.veil === 'off' ? .75 : .3; beamColor = 0xbccadd;
       beamAngle = .74; beamPen = .8; beamDist = 20;
       lamp = .8; lampColor = 0xa8b8d0;
     } else {
-      world.claws.visible = false;
-      const downed = me.hp === 0;
+      const downed = me.hp === 0 && !me.carried;
       const dist = (downed ? 3.2 : killerMe() ? 4.8 : 4.2) * Math.cos(pitch);
+      const aimY = me.carried ? (assets.carry(monsterEntity()).oy + .4)
+        : downed ? .5 : killerMe() ? 1.8 : 1.5;
       tmp.set(
         t.x - Math.sin(yaw) * dist - Math.cos(yaw) * .55,
-        Math.max(.7, t.y + (downed ? 1.1 : killerMe() ? 2.4 : 2) + Math.sin(pitch) * 3),
+        Math.max(.7, (me.carried ? 0 : t.y) + (downed ? 1.1 : killerMe() ? 2.4 : 2) + Math.sin(pitch) * 3),
         t.z - Math.cos(yaw) * dist + Math.sin(yaw) * .55);
+      cam.up.set(0, 1, 0);
       cam.position.lerp(tmp, .2);
-      cam.lookAt(t.x + Math.sin(yaw) * 2,
-        t.y + (downed ? .5 : killerMe() ? 1.8 : 1.5) - Math.sin(pitch) * 1.2,
-        t.z + Math.cos(yaw) * 2);
-      if (me.swinging && !wasSwinging) swingAnim = 1;
-      wasSwinging = !!me.swinging;
-      swingAnim = Math.max(0, swingAnim - dt * 3.4);
+      cam.lookAt(t.x + Math.sin(yaw) * 2, aimY - Math.sin(pitch) * 1.2, t.z + Math.cos(yaw) * 2);
       if (killerMe()) {
+        world.swingViewmodel(swingAnim);
         beamOn = true; beamGain = me.veil === 'off' ? .7 : .3; beamColor = 0xbccadd;
         beamAngle = .7; beamPen = .8; beamDist = 20;
         lamp = .8; lampColor = 0xa8b8d0;
@@ -879,14 +1050,13 @@ function step(dt) {
     ui.cue(!look.locked && !look.fallback && !freeCam.on);
     ui.el.hint.hidden = look.locked || look.fallback || freeCam.on;
   } else if (snap.phase === 'prep' && !paused) {
-    world.claws.visible = false;
     const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
     const s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
     const sp = 14 * dt;
     cam.position.x += (Math.sin(yaw) * f - Math.cos(yaw) * s) * sp;
     cam.position.z += (Math.cos(yaw) * f + Math.sin(yaw) * s) * sp;
     cam.position.y = clamp(cam.position.y + ((keys.Space ? 1 : 0) - (keys.KeyC ? 1 : 0)) * sp, 1.2, 26);
-    cam.rotation.order = 'YXZ'; cam.rotation.y = yaw; cam.rotation.x = -pitch;
+    aimCamera(-pitch, yaw);
     beamOn = true; beamGain = .8; lamp = 1.2;
     focus = cam.position;
     safe('prep', () => ui.prep(snap,
@@ -895,13 +1065,14 @@ function step(dt) {
       () => net.send({ type: 'dev', action: 'prep_skip' })));
     ui.cue(false);
   } else {
-    world.claws.visible = false; beamOn = false; lamp = .9;
+    beamOn = false; lamp = .9;
     if (snap.phase === 'lobby' && !paused) safe('lobby', () => ui.lobby(snap));
-    if (studioOpen || editorOpen) {
-      const a = now / 6000;
-      cam.position.set(snap.size / 2 + Math.cos(a) * 22, 9, snap.size / 2 + Math.sin(a) * 22);
-      cam.lookAt(snap.size / 2, 1.5, snap.size / 2);
-      beamOn = true; beamGain = 1.2; lamp = 1.4;
+    if (studioOpen || editorOpen || snap.phase === 'lobby' || snap.phase === 'over') {
+      const a = now / 7000;
+      cam.up.set(0, 1, 0);
+      cam.position.set(snap.size / 2 + Math.cos(a) * 24, 10, snap.size / 2 + Math.sin(a) * 24);
+      cam.lookAt(snap.size / 2, 1.6, snap.size / 2);
+      beamOn = true; beamGain = 1.15; lamp = 1.35;
       focus = cam.position;
     }
     ui.cue(false);
@@ -911,18 +1082,23 @@ function step(dt) {
     for (const p of snap.people) {
       const rig = world.rigs[p.slot];
       if (!rig) continue;
-      if (!p.me && p.x !== undefined && rig.visible) {
+      if (!p.me && p.x !== undefined && rig.visible && !p.carried) {
         rig.position.x += (p.x - rig.position.x) * .22;
         rig.position.z += (p.z - rig.position.z) * .22;
+      }
+      if (!p.carried) {
         const target = p.yaw + Math.PI;
         let d = target - rig.rotation.y;
         while (d > Math.PI) d -= Math.PI * 2;
         while (d < -Math.PI) d += Math.PI * 2;
         rig.rotation.y += d * .22;
       }
-      if (!p.me) applyPose(rig, p, snap.hang_y || 2.74, snap.lie_y || .34);
+      if (!p.me) applyBodyPose(rig, p, snap.hang_y || 2.74, snap.lie_y || .34);
+      if (p.carried && rig.visible) applyCarryOffset(rig, p);
       const anim = rig.userData.anim;
       const want = animStateFor(p, localMoving, localSpeed);
+      rig.userData.dbgState = want;
+      assets.applyPose(rig, rig.userData.entity, want);
       if (anim && anim.custom) {
         anim.play(want);
         anim.update(paused ? 0 : dt);
@@ -958,7 +1134,7 @@ function step(dt) {
       beamOrigin.copy(cam.position);
     } else {
       beamOrigin.copy(myRig.position);
-      beamOrigin.y += me.hp === 0 ? .5 : killerMe() ? 1.9 : 1.3;
+      beamOrigin.y += me.hp === 0 && !me.carried ? .5 : killerMe() ? 1.9 : 1.3;
       beamOrigin.addScaledVector(beamDir, .45);
       tmp.set(-Math.cos(yaw), 0, Math.sin(yaw)).multiplyScalar(.34);
       beamOrigin.add(tmp);
@@ -975,6 +1151,7 @@ function step(dt) {
     ui.skillDraw();
   });
   safe('hud', () => { if (snap.phase === 'trial' && !paused) ui.trial(snap, fps); });
+  safe('animTag', () => drawAnimTag(now));
   if (shake > 0) {
     cam.position.x += (Math.random() - .5) * shake * .05;
     cam.position.y += (Math.random() - .5) * shake * .05;
@@ -990,3 +1167,7 @@ function frame() {
   safe('step', () => step(dt));
   safe('render', () => world.render());
 }
+
+loopRunning = true;
+requestAnimationFrame(frame);
+if (/[?&]admin=1/.test(location.search)) setTimeout(() => admin.show(), 300);

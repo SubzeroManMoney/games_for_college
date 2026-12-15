@@ -5,6 +5,7 @@ import uuid
 
 from channels.generic.websocket import AsyncWebsocketConsumer
 
+from . import admin
 from .engine import engine
 
 
@@ -13,14 +14,28 @@ class GameConsumer(AsyncWebsocketConsumer):
         self.room = self.scope['url_route']['kwargs'].get('room') or 'boloto'
         self.group = f'morok_{self.room}'
         self.pid = None
-        await self.channel_layer.group_add(self.group, self.channel_name)
+        self.ip = admin.client_ip(self.scope)
+        block = admin.banned(self.ip)
         await self.accept()
+        if block:
+            await self.send(json.dumps({'type': 'banned', 'reason': block['reason'], 'until': block['until']}))
+            await self.close(code=4003)
+            return
+        admin.conn_open(self.channel_name, self.ip, self.room, self.scope)
+        host = await admin.resolve_host(self.ip)
+        if host and self.channel_name in admin._connections:
+            admin._connections[self.channel_name]['host'] = host
+        await self.channel_layer.group_add(self.group, self.channel_name)
         await engine.attach(self.room, self.channel_layer, self.group)
 
     async def disconnect(self, code):
         if self.pid:
             await engine.detach(self.room, self.pid)
-        await self.channel_layer.group_discard(self.group, self.channel_name)
+        admin.conn_close(self.channel_name)
+        try:
+            await self.channel_layer.group_discard(self.group, self.channel_name)
+        except Exception:
+            pass
 
     async def receive(self, text_data=None, bytes_data=None):
         try:
@@ -28,7 +43,11 @@ class GameConsumer(AsyncWebsocketConsumer):
         except (ValueError, TypeError):
             return
         kind = msg.get('type')
+        admin.conn_touch(self.channel_name, room=self.room)
 
+        if kind == 'hello':
+            admin.conn_touch(self.channel_name, device=msg.get('device'))
+            return
         if kind == 'join':
             nick = (msg.get('nick') or 'Странник').strip()[:18] or 'Странник'
             pid = str(uuid.uuid4())
@@ -37,9 +56,9 @@ class GameConsumer(AsyncWebsocketConsumer):
                 await self.send(json.dumps({'type': 'join_error', 'error': err}))
                 return
             self.pid = pid
+            admin.conn_touch(self.channel_name, nick=nick, pid=pid)
             await self.send(json.dumps({'type': 'joined', 'player_id': pid, 'snapshot': snap}))
             return
-
         if kind == 'rejoin':
             pid = msg.get('player_id')
             snap = await engine.rejoin(self.room, pid, self.channel_name)
@@ -47,12 +66,12 @@ class GameConsumer(AsyncWebsocketConsumer):
                 await self.send(json.dumps({'type': 'rejoin_failed'}))
                 return
             self.pid = pid
+            me = next((p for p in snap['people'] if p.get('me')), None)
+            admin.conn_touch(self.channel_name, nick=(me or {}).get('nick'), pid=pid)
             await self.send(json.dumps({'type': 'joined', 'player_id': pid, 'snapshot': snap}))
             return
-
         if not self.pid:
             return
-
         if kind == 'input':
             await engine.apply_input(self.room, self.pid, msg.get('input') or {})
         elif kind == 'skill':
@@ -82,3 +101,11 @@ class GameConsumer(AsyncWebsocketConsumer):
 
     async def game_sound(self, event):
         await self.send(json.dumps(event['data']))
+
+    async def admin_kick(self, event):
+        await self.send(json.dumps({'type': 'kicked', 'reason': event.get('reason', '')}))
+        await self.close(code=4001)
+
+    async def room_closed(self, event):
+        await self.send(json.dumps({'type': 'room_closed', 'reason': event.get('reason', '')}))
+        await self.close(code=4002)

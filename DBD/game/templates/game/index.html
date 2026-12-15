@@ -7,6 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23070b09'/><path d='M16 5c5 4 8 8 8 13a8 8 0 01-16 0c0-5 3-9 8-13z' fill='none' stroke='%23c4453f' stroke-width='2'/></svg>">
 <title>МОРОК — болотное испытание</title>
 <link rel="stylesheet" href="{% static 'game/css/ui.css' %}">
+<link rel="stylesheet" href="{% static 'game/css/panel.css' %}">
 </head>
 <body>
 
@@ -25,6 +26,7 @@
 <div id="meter" hidden></div>
 <div id="blood" hidden></div>
 <div id="viewTag" hidden></div>
+<div id="animTag" class="animTag" hidden></div>
 <div id="loadBar" hidden><i></i><span></span></div>
 <div id="lockCue" hidden><b>Кликните по обзору</b><span>мышь захватится — осмотр заработает</span></div>
 
@@ -60,9 +62,6 @@
     <button id="btnSettings" class="seal ghost">НАСТРОЙКИ</button>
     <button id="btnEditor" class="seal ghost">РЕДАКТОР КАРТ</button>
   </div>
-  <p class="fine">Роль монстра скрыта до начала. На отсчёте мышь свободна; когда он закончится — захват включится сам.
-    Окна и паллеты перелезаются только клавишей <b>E</b>. Хост может переключить вид клавишей <b>V</b>
-    и уйти в свободную камеру клавишей <b>C</b> — модель останется на месте.</p>
 </section>
 
 <section id="scPrep" class="screen prep" hidden>
@@ -71,8 +70,6 @@
   <p id="prepRole"></p>
   <div class="row"><button id="btnSkipPrep" class="seal" hidden>ПРОПУСТИТЬ ОТСЧЁТ</button></div>
   <div id="prepChoices" class="choices"></div>
-  <div id="prepKeys" class="card keys"></div>
-  <p class="prepNote">Мышь свободна. Как только отсчёт закончится — захват включится автоматически.</p>
 </section>
 
 <div id="objective" hidden>
@@ -140,6 +137,8 @@
   <div id="devRead"></div>
   <span class="devLabel">КАМЕРА</span>
   <div id="devView" class="devBtns"></div>
+  <span class="devLabel">ОТЛАДКА</span>
+  <div id="devUi" class="devBtns"><button data-devui="animtag">названия анимаций · N</button></div>
   <div id="devBody"></div>
 </div>
 
@@ -177,15 +176,11 @@
         <span class="setCtl"><input id="setVeil" type="range" min="0.2" max="2.4" step="0.1" value="1"><b id="setVeilVal">1.0</b></span></label>
       <label class="setRow"><span>Полный экран</span><button id="setFull" class="chip">переключить</button></label>
     </div>
-    <div class="setKeys card keys" id="setKeys"></div>
     <div class="row">
       <button id="setResume" class="seal">ПРОДОЛЖИТЬ И ЗАХВАТИТЬ МЫШЬ</button>
       <button id="setLeave" class="seal ghost">ПОКИНУТЬ БОЛОТО</button>
     </div>
-    <div class="row">
-      <button id="setStudio" class="quietLink">Ателье моделей — браузер и трансформы</button>
-      <button id="setEditor" class="quietLink">Редактор карт — построить болото</button>
-    </div>
+    <button id="setEditor" class="quietLink">Редактор карт</button>
   </div>
 </section>
 
@@ -258,7 +253,6 @@
         <span id="edZoom">100%</span>
         <span id="edTool">Выбрать</span>
         <span id="edSel">ничего не выбрано</span>
-        <span class="edHint">ЛКМ — рисовать / тащить · рамка по пустому — выделить · Shift — добавить · СКМ или пробел+ЛКМ — панорама · колесо — зум · R — повернуть · Del — удалить · Ctrl+Z/Y/C/V/A/D/S · F — к выбранному</span>
       </div>
     </div>
 
@@ -281,25 +275,24 @@
     <div class="row">
       <button id="studioReload" class="seal ghost">Перечитать папки</button>
       <button id="studioApply" class="seal">Применить к сцене</button>
-      <button id="studioClose" class="seal ghost">Назад</button>
+      <button id="studioClose" class="seal ghost">Закрыть</button>
     </div>
   </div>
   <div class="studioBody">
     <nav class="studioTabs">
-      <button data-tab="status" class="on">Состояние</button>
-      <button data-tab="transform">Трансформы</button>
+      <button data-tab="transform" class="on">Трансформы</button>
+      <button data-tab="status">Состояние</button>
       <button data-tab="folders">Папки</button>
       <button data-tab="manual">Как подготовить</button>
       <button data-tab="config">entity.json</button>
     </nav>
 
-    <div class="studioPane" id="paneStatus"></div>
-
-    <div class="studioPane transform" id="paneTransform" hidden>
+    <div class="studioPane transform" id="paneTransform">
       <div class="stLayout">
         <div class="stViewport">
           <canvas id="stCanvas"></canvas>
           <div class="stVpHud">ЛКМ — вращать сцену · колесо — приблизить</div>
+          <div id="stLock" class="stLock"><b>ЗАМОК</b><span id="stLockText"></span></div>
         </div>
         <aside class="stRail">
           <span class="edGroupLabel">МОДЕЛЬ</span>
@@ -310,42 +303,94 @@
             <button id="stHeight" class="chip">кадрировать</button>
           </div>
 
-          <span class="edGroupLabel">ТРАНСФОРМ · ЖИВОЙ</span>
-          <div id="stControls"></div>
+          <nav id="stSubTabs" class="stSubTabs">
+            <button data-sub="transform" class="on">Тело</button>
+            <button data-sub="anim">Анимации</button>
+            <button data-sub="fp">От 1-го лица</button>
+            <button data-sub="carry">Переноска</button>
+          </nav>
 
-          <span class="edGroupLabel">ПОСАДКА И СВЕТ</span>
-          <label class="setRow tight"><span>На землю</span><button id="stGround" class="chip" data-on="true">вкл</button></label>
-          <label class="setRow tight"><span>Тени</span><button id="stShadow" class="chip" data-on="true">вкл</button></label>
-          <label class="setRow tight"><span>Оттенок</span><input id="stTint" type="color" value="#ffffff"></label>
-
-          <span class="edGroupLabel">ПРЕВЬЮ</span>
-          <label class="setRow tight"><span>Каркас</span><button id="stWire" class="chip" data-on="false">выкл</button></label>
-          <label class="setRow tight"><span>Вращение</span><button id="stSpin" class="chip" data-on="true">вкл</button></label>
-          <label class="setRow tight"><span>Сетка</span><button id="stGrid" class="chip" data-on="true">вкл</button></label>
-
-          <span class="edGroupLabel">ДЕЙСТВИЯ</span>
-          <div class="stBtnRow">
-            <button id="stReset" class="chip">сброс</button>
-            <button id="stRandom" class="chip">случайно</button>
+          <div id="stSubTransform">
+            <span class="edGroupLabel">ТРАНСФОРМ · ЖИВОЙ</span>
+            <div id="stControls"></div>
+            <span class="edGroupLabel">ПОСАДКА И СВЕТ</span>
+            <label class="setRow tight"><span>На землю</span><button id="stGround" class="chip" data-on="true">вкл</button></label>
+            <label class="setRow tight"><span>Тени</span><button id="stShadow" class="chip" data-on="true">вкл</button></label>
+            <label class="setRow tight"><span>Оттенок</span><input id="stTint" type="color" value="#ffffff"></label>
+            <span class="edGroupLabel">ПРЕВЬЮ</span>
+            <label class="setRow tight"><span>Каркас</span><button id="stWire" class="chip" data-on="false">выкл</button></label>
+            <label class="setRow tight"><span>Вращение</span><button id="stSpin" class="chip" data-on="true">вкл</button></label>
+            <label class="setRow tight"><span>Сетка</span><button id="stGrid" class="chip" data-on="true">вкл</button></label>
+            <span class="edGroupLabel">ДЕЙСТВИЯ</span>
+            <div class="stBtnRow">
+              <button id="stReset" class="chip">сброс</button>
+              <button id="stRandom" class="chip">случайно</button>
+            </div>
+            <div class="stBtnRow"><button id="stExport" class="chip">скачать JSON</button></div>
+            <button id="stSave" class="seal">СОХРАНИТЬ НА СЕРВЕРЕ</button>
+            <button id="stSaveAll" class="seal ghost">СОХРАНИТЬ ВСЕ</button>
+            <span class="edGroupLabel">СВЕДЕНИЯ</span>
+            <div id="stInfo" class="stInfo"></div>
           </div>
-          <div class="stBtnRow">
-            <button id="stExport" class="chip">скачать entity.json</button>
-          </div>
-          <button id="stSave" class="seal">СОХРАНИТЬ НА СЕРВЕРЕ</button>
-          <button id="stSaveAll" class="seal ghost">СОХРАНИТЬ ВСЕ</button>
 
-          <span class="edGroupLabel">СВЕДЕНИЯ</span>
-          <div id="stInfo" class="stInfo"></div>
+          <div id="stSubAnim" hidden>
+            <span class="edGroupLabel">КЛИПЫ МОДЕЛИ</span>
+            <input id="stAnimFilter" class="edFilter" placeholder="поиск клипа…" autocomplete="off">
+            <div id="stAnims" class="stAnims"></div>
+            <div class="stBtnRow">
+              <button id="stAnimPlay" class="chip" data-on="true">пауза</button>
+              <button id="stAnimLoop" class="chip" data-on="true">вкл</button>
+              <button id="stAnimBack" class="chip">в начало</button>
+            </div>
+            <div class="stRow">
+              <span>Скорость</span>
+              <span class="stCtl">
+                <input id="stAnimSpeed" type="range" min="0.1" max="2.5" step="0.05" value="1">
+                <b id="stAnimSpeedVal">1.00×</b>
+              </span>
+            </div>
+            <div class="stRow">
+              <span>Кадр</span>
+              <span class="stCtl"><input id="stAnimTime" type="range" min="0" max="1" step="0.002" value="0"></span>
+            </div>
+            <div id="stAnimLabel" class="stAnimLabel">—</div>
+            <div id="stAnimSrc" class="stAnimSrc"></div>
+
+            <span class="edGroupLabel">ПОПРАВКА ПОЗЫ · <i id="stPoseState">idle</i></span>
+            <div id="stPose"></div>
+
+            <span class="edGroupLabel">КЛИП → СОСТОЯНИЕ ИГРЫ</span>
+            <div id="stMap" class="stMap"></div>
+          </div>
+
+          <div id="stSubFp" hidden>
+            <span class="edGroupLabel">ВИД ОТ ПЕРВОГО ЛИЦА</span>
+            <p class="stHint">Виден только этому монстру и только от первого лица.</p>
+            <div id="stFp"></div>
+            <label class="setRow tight"><span>Превью из глаз</span><button id="stFpPreview" class="chip" data-on="false">выкл</button></label>
+            <span class="edGroupLabel">ЗАГОТОВКИ</span>
+            <div id="stFpPresets" class="stBtnRow wrap"></div>
+          </div>
+
+          <div id="stSubCarry" hidden>
+            <span class="edGroupLabel">ГДЕ МОНСТР ДЕРЖИТ ЖЕРТВУ</span>
+            <p class="stHint">Смещение и наклон тела выжившего относительно монстра.</p>
+            <div id="stCarry"></div>
+            <label class="setRow tight"><span>Манекен в превью</span><button id="stCarryPreview" class="chip" data-on="true">вкл</button></label>
+            <span class="edGroupLabel">ЗАГОТОВКИ</span>
+            <div id="stCarryPresets" class="stBtnRow wrap"></div>
+          </div>
         </aside>
       </div>
     </div>
 
+    <div class="studioPane" id="paneStatus" hidden></div>
     <div class="studioPane" id="paneFolders" hidden></div>
 
     <div class="studioPane" id="paneManual" hidden>
-      <h3>1 · Куда класть файлы</h3>
+      <h3>Куда класть файлы</h3>
 <pre><code>assets/
-  overrides.json          ← трансформы, сделанные в браузере
+  overrides.json          ← правки, сделанные в браузере
   models/
     survivor/
       model.fbx
@@ -361,34 +406,25 @@
     ground.jpg ground_normal.jpg ground_rough.jpg
     wall.jpg wall_normal.jpg
     generator.jpg generator_emissive.jpg
-    survivor.jpg monster_morok.jpg
 </code></pre>
-      <p>Вторая допустимая папка — <code>game/static/game/assets/</code>. Корневая <code>assets/</code> имеет приоритет.
-        Каждая папка из <code>models/</code> сразу появляется и в библиотеке редактора карт, и во вкладке «Трансформы».</p>
-      <h3>2 · Правка без файлов</h3>
-      <p>Вкладка <b>Трансформы</b> — живой редактор: поворот по трём осям, размер, сдвиг, посадка на землю,
-        тени и оттенок. Превью крутится мышью, изменения видны сразу. «Сохранить на сервер» пишет
-        <code>overrides.json</code> — правка применится у всех и переживёт перезапуск.</p>
-      <h3>3 · Форматы</h3>
+      <p>Вторая допустимая папка — <code>game/static/game/assets/</code>. Корневая <code>assets/</code> имеет приоритет.</p>
+      <h3>Форматы</h3>
       <ul>
-        <li><b>.glb / .gltf</b> — лучший выбор: текстуры и клипы внутри одного файла.</li>
+        <li><b>.glb / .gltf</b> — текстуры и клипы внутри одного файла.</li>
         <li><b>.fbx</b> — бинарный FBX 7.x, скилет и анимации поддерживаются.</li>
         <li><b>.obj</b> — статичная геометрия для реквизита.</li>
       </ul>
-      <h3>4 · Позы лежа и на хуке</h3>
-      <p>Если в модели есть клип <code>down</code> или <code>crawl</code>, он проигрывается и движок не трогает
-        поворот корня. Без клипа тело аккуратно укладывается на бок. Для хука используется клип
-        <code>hooked</code>; без него персонаж повисает вертикально. Пелена больше не ломает скелет —
-        модель не складывается при входе в невидимость.</p>
-      <h3>5 · Blender / Mixamo</h3>
+      <h3>Blender / Mixamo</h3>
       <ol>
         <li>Основание на <code>Z=0</code>, персонаж смотрит в <code>-Y</code>, <code>Ctrl+A → All Transforms</code>.</li>
         <li>FBX: <code>Forward=-Z</code>, <code>Up=Y</code>, <code>Armature+Mesh</code>, без <code>Add Leaf Bones</code>.</li>
         <li>Mixamo: модель <code>With Skin</code>, анимации <code>Without Skin</code>, <code>In Place</code>, 30 fps.</li>
       </ol>
-      <h3>6 · Текстуры</h3>
-      <p><code>&lt;ключ&gt;.jpg</code> — цвет, <code>_normal</code>, <code>_rough</code>, <code>_metal</code>, <code>_emissive</code>.
-        Ключ = имя папки модели; земля и стены — <code>ground</code>, <code>wall</code>.</p>
+      <h3>Анимации в ателье</h3>
+      <p>Вкладка «Анимации» проигрывает ровно один клип за раз. Там же клипы файла назначаются
+        на состояния игры, а для выбранного состояния правится поза: сдвиг, наклон и размер
+        поверх клипа. Хост может включить показ текущих анимаций в углу экрана — кнопка
+        «названия анимаций» в песочнице или клавиша <code>N</code>.</p>
       <p class="warn">Кэш отключён: правьте файлы и жмите «Перечитать папки», затем «Применить к сцене».</p>
     </div>
 
@@ -400,25 +436,109 @@
   "offset": [0, 0, 0],
   "ground": true,
   "castShadow": true,
-  "textures": { "base": "survivor", "normal": "survivor_normal", "rough": "survivor_rough" },
-  "clips": {
-    "idle": "Armature|Idle", "run": "Armature|Running",
-    "down": "Armature|Dying", "hooked": "Armature|Hooked"
-  },
-  "animFiles": { "walk": "anim/Walking.fbx" },
-  "speed": { "run": 1.15, "repair": 0.8 },
-  "loop": { "attack": false, "hit": false, "vault": false }
+  "textures": { "base": "survivor", "normal": "survivor_normal" },
+  "clips": { "idle": "Armature|Idle", "run": "Armature|Running" },
+  "speed": { "run": 1.15 },
+  "loop": { "attack": false }
 }</code></pre>
       <h3>overrides.json</h3>
 <pre><code>{
   "monster_morok": {
     "yaw": 180, "pitch": 0, "roll": 0, "scale": 1.15,
     "ox": 0, "oy": 0, "oz": 0,
-    "ground": true, "shadow": true, "tint": ""
+    "ground": true, "shadow": true, "tint": "",
+    "clips": { "attack": "Armature|Slash", "carried": "Armature|Struggle" },
+    "poses": { "hooked": { "oy": 0.2, "pitch": 8, "scale": 1 } },
+    "fp": { "x": 0, "y": -0.6, "z": -0.95, "pitch": 0, "yaw": 0,
+            "roll": 0, "scale": 1, "spread": 1.2, "bob": 1, "sway": 1 },
+    "carry": { "ox": 0.34, "oy": 1.62, "oz": -0.12,
+               "pitch": 84, "yaw": 0, "roll": 8 }
   }
 }</code></pre>
-      <p class="warn">Overrides применяются поверх entity.json. Кости между моделью и анимациями
-        переименовывать нельзя — иначе клип не привяжется.</p>
+    </div>
+  </div>
+</section>
+
+<section id="scAdmin" class="screen admin" hidden>
+  <header class="admHead">
+    <div class="admBrand">
+      <span class="admMark">◈</span>
+      <div><b>ПАНЕЛЬ БОЛОТА</b><i id="admWho">не авторизован</i></div>
+    </div>
+    <div class="admHeadBtns">
+      <button id="admRefresh" class="chip" hidden>обновить</button>
+      <button id="admLogout" class="chip" hidden>выйти</button>
+      <button id="admClose" class="chip">закрыть</button>
+    </div>
+  </header>
+
+  <div id="admLogin" class="admLogin">
+    <div class="admLoginCard">
+      <h2>ВХОД</h2>
+      <input id="admLoginName" placeholder="Логин" autocomplete="off" spellcheck="false">
+      <input id="admLoginPass" type="password" placeholder="Пароль" autocomplete="off">
+      <button id="admLoginBtn" class="seal">ВОЙТИ</button>
+      <div id="admLoginErr" class="admErr"></div>
+    </div>
+  </div>
+
+  <div id="admBody" class="admBody" hidden>
+    <nav id="admTabs" class="admTabs">
+      <button data-atab="overview" class="on">Подключения</button>
+      <button data-atab="users" data-need="users">Пользователи</button>
+      <button data-atab="bans" data-need="view">Баны</button>
+      <button data-atab="models">Модели</button>
+      <button data-atab="log">Журнал</button>
+    </nav>
+
+    <div class="admPanes">
+      <div id="admOverview" class="admPane">
+        <div id="admStat" class="admStat"></div>
+        <span class="edGroupLabel">ЖИВЫЕ ПОДКЛЮЧЕНИЯ</span>
+        <div id="admConn" class="admScroll"></div>
+        <span class="edGroupLabel">КОМНАТЫ</span>
+        <div id="admRooms"></div>
+      </div>
+
+      <div id="admUsers" class="admPane" hidden>
+        <span class="edGroupLabel">НОВЫЙ ПОЛЬЗОВАТЕЛЬ</span>
+        <div class="admForm">
+          <input id="admNewLogin" placeholder="логин (3–24)" autocomplete="off" spellcheck="false">
+          <input id="admNewPass" type="password" placeholder="пароль (от 4)" autocomplete="off">
+          <div id="admNewPerms" class="admPerms"></div>
+          <button id="admCreate" class="seal">СОЗДАТЬ</button>
+        </div>
+        <div id="admUserErr" class="admErr"></div>
+        <span class="edGroupLabel">СПИСОК</span>
+        <div id="admUserList" class="admScroll"></div>
+      </div>
+
+      <div id="admBans" class="admPane" hidden>
+        <span class="edGroupLabel">ЗАБАНИТЬ IP</span>
+        <div class="admForm">
+          <input id="admBanIp" placeholder="например 192.168.1.42" autocomplete="off" spellcheck="false">
+          <input id="admBanReason" placeholder="причина" autocomplete="off">
+          <select id="admBanMin">
+            <option value="0">навсегда</option><option value="10">10 минут</option>
+            <option value="60">1 час</option><option value="1440">сутки</option><option value="10080">неделя</option>
+          </select>
+          <button id="admBanAdd" class="seal">ЗАБАНИТЬ</button>
+        </div>
+        <div id="admBanErr" class="admErr"></div>
+        <span class="edGroupLabel">АКТИВНЫЕ БАНЫ</span>
+        <div id="admBanList" class="admScroll"></div>
+      </div>
+
+      <div id="admModels" class="admPane" hidden>
+        <span class="edGroupLabel">АТЕЛЬЕ МОДЕЛЕЙ</span>
+        <p id="admModelsNote" class="admNote"></p>
+        <button id="admModelsBtn" class="seal">ОТКРЫТЬ АТЕЛЬЕ</button>
+      </div>
+
+      <div id="admLog" class="admPane" hidden>
+        <span class="edGroupLabel">ЖУРНАЛ СОБЫТИЙ</span>
+        <div id="admLogList" class="admScroll tall"></div>
+      </div>
     </div>
   </div>
 </section>

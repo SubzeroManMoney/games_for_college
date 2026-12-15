@@ -85,7 +85,7 @@ export const ui = {
   init() {
     const ids = ['btnSound', 'meter', 'blood', 'loadBar', 'lockCue', 'scLobby', 'scPrep', 'scPick',
       'scOver', 'scStudio', 'scSettings', 'scEditor', 'joinBox', 'roster', 'hostTools', 'diffRow',
-      'mapLine', 'prepClock', 'prepRole', 'prepChoices', 'prepKeys', 'btnSkipPrep',
+      'mapLine', 'prepClock', 'prepRole', 'prepChoices', 'btnSkipPrep',
       'objective', 'objText', 'objPips', 'objHex', 'objCollapse',
       'squad', 'kit', 'hookPips', 'itemSlot', 'perksSurvivor', 'perksKiller', 'statusRow',
       'action', 'chanBar', 'chanFill', 'actionKey', 'actionText', 'skill', 'skillSvg', 'skTicks',
@@ -95,7 +95,7 @@ export const ui = {
       'verdict', 'verdictLine', 'rankLine', 'tally', 'btnRematch', 'btnStart', 'btnPick',
       'pickWho', 'inNick', 'inRoom', 'setSound', 'setSens', 'setSensVal', 'setQuality',
       'setLantern', 'setBeam', 'setBeamVal', 'setExposure', 'setExposureVal', 'setVeil', 'setVeilVal',
-      'setFull', 'setResume', 'setLeave', 'setStudio', 'setEditor', 'setKeys', 'setNote',
+      'setFull', 'setResume', 'setLeave', 'setEditor', 'setNote',
       'paneStatus', 'paneFolders', 'paneManual', 'paneConfig', 'paneTransform',
       'studioReload', 'studioApply', 'studioClose', 'viewTag'];
     for (const id of ids) this.el[id] = $(id);
@@ -107,12 +107,6 @@ export const ui = {
       ticks += `<line x1="${x0.toFixed(2)}" y1="${y0.toFixed(2)}" x2="${x1.toFixed(2)}" y2="${y1.toFixed(2)}"/>`;
     }
     this.el.skTicks.innerHTML = ticks;
-    this.el.setKeys.innerHTML =
-      '<b>Управление</b><br><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ход · <kbd>Shift</kbd> бег · <kbd>Ctrl</kbd> присесть<br>'
-      + '<kbd>E</kbd> действие · <kbd>Q</kbd> снаряд или сила монстра · <kbd>F</kbd> фонарь<br>'
-      + '<kbd>ЛКМ</kbd> удар монстра (удерж. — выпад) · <kbd>SPACE</kbd>/<kbd>ЛКМ</kbd> проверка<br>'
-      + '<kbd>V</kbd> вид 1-е/3-е лицо · <kbd>C</kbd> свободная камера (только хост)<br>'
-      + 'На отсчёте мышь свободна; когда он закончится — захват включится сам. <kbd>ESC</kbd> — это окно.';
     this.el.devBody.innerHTML = DEV_GROUPS.map(([title, items]) =>
       `<div class="devGroup"><span>${title}</span><div class="devBtns">`
       + items.map(([act, label, kind]) => `<button data-dev="${act}"${kind ? ` data-kind="${kind}"` : ''}>${label}</button>`).join('')
@@ -238,13 +232,6 @@ export const ui = {
         box.appendChild(d);
       }
     }
-    this.el.prepKeys.innerHTML = killer
-      ? '<b>Монстр — вид от первого лица</b><br><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ход · <kbd>ЛКМ</kbd> удар (удерж. — выпад)<br>'
-        + '<kbd>Q</kbd> сила · <kbd>E</kbd> поднять / повесить / шкаф / сломать паллету / перелезть<br>'
-        + 'Пелена: вход 1с, выход 3с, всё это время бить нельзя. Она гнёт пространство за силуэтом.'
-      : '<b>Странник — вид от третьего лица</b><br><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ход · <kbd>Shift</kbd> бег · <kbd>Ctrl</kbd> присесть<br>'
-        + '<kbd>E</kbd> чинить / лечить / спасать / ворота / паллета / окно / шкаф / сундук / тотем / люк<br>'
-        + '<kbd>Q</kbd> снаряд · <kbd>SPACE</kbd> или <kbd>ЛКМ</kbd> — проверка (два оборота) · <kbd>F</kbd> фонарь';
   },
 
   trial(snap, fps) {
@@ -478,8 +465,7 @@ export const ui = {
 
   studio(rows, folders, aliases) {
     let h = `<p>Найдено своих моделей: <b style="color:var(--witch)">${rows.filter(r => r.custom).length}</b> из ${rows.length}.
-      Остальное рисуют процедурные заглушки. Поворот, размер и сдвиг любой модели правятся
-      во вкладке <b>Трансформы</b> — прямо здесь, без редактирования файлов.</p>`;
+      Остальное рисуют процедурные заглушки.</p>`;
     h += '<table class="assetTable"><thead><tr><th>Сущность</th><th>Источник</th><th>Формат</th><th>Геометрия</th><th>Трансформ</th><th>Анимации</th></tr></thead><tbody>';
     for (const r of rows) {
       const pill = r.error ? '<span class="pill err">ОШИБКА</span>'
@@ -512,7 +498,7 @@ export const ui = {
       `<div class="folderRow"><div><code>${this.esc(row.path)}</code>`
       + `<div style="font-size:11px;color:var(--dim);margin-top:4px">URL: ${this.esc(row.url)}${row.exists ? '' : ' · папки пока нет — создайте её'}</div></div>`
       + `<div class="meta">${row.exists ? `${row.files} файлов · ${row.mb} МБ` : 'нет'}</div></div>`).join('');
-    f += '<p class="warn">Корневая папка <code>assets/</code> имеет приоритет над <code>game/static/game/assets/</code>. Трансформы из браузера пишутся в <code>assets/overrides.json</code> и применяются поверх <code>entity.json</code>.</p>';
+    f += '<p class="warn">Корневая папка <code>assets/</code> имеет приоритет над <code>game/static/game/assets/</code>. Трансформы пишутся в <code>assets/overrides.json</code> и требуют права «Модели».</p>';
     this.el.paneFolders.innerHTML = f;
   },
 

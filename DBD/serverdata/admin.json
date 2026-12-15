@@ -1,0 +1,114 @@
+{
+  "users": [],
+  "bans": [],
+  "log": [
+    {
+      "t": 1797331125.4342644,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797331156.6545508,
+      "kind": "kick",
+      "text": "Отключён НеСабз (192.168.0.17)",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797331727.6007702,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797331805.6952038,
+      "kind": "models",
+      "text": "Трансформ «tree» изменён",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797333347.9547539,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797333370.4322226,
+      "kind": "rooms",
+      "text": "Закрыта комната «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797333396.0012524,
+      "kind": "rooms",
+      "text": "Закрыта комната «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797333528.528536,
+      "kind": "models",
+      "text": "Трансформ «monster_morok» изменён",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797333703.2926807,
+      "kind": "models",
+      "text": "Трансформ «monster_morok» изменён",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797333801.2040882,
+      "kind": "rooms",
+      "text": "Закрыта комната «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797334029.0570772,
+      "kind": "kick",
+      "text": "Отключён 123 (192.168.0.17)",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797334054.338934,
+      "kind": "rooms",
+      "text": "Закрыта комната «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797345901.002284,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797346157.718606,
+      "kind": "models",
+      "text": "Трансформ «monster_morok» изменён",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797346662.5716193,
+      "kind": "kick",
+      "text": "Отключён НеСабз (192.168.0.17)",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797346686.1320524,
+      "kind": "auth",
+      "text": "Выход «sabzirko»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797346697.4948237,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797347519.7792177,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    }
+  ]
+}
