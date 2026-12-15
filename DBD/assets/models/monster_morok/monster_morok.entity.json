@@ -1,0 +1,17 @@
+{
+  "height": 2.4,
+  "yaw": 180,
+  "offset": [
+    0,
+    -0.35,
+    1.6
+  ],
+  "ground": true,
+  "castShadow": true,
+  "_browserTransform": {
+    "pitch": 0,
+    "roll": 0,
+    "scale": 0.7
+  },
+  "_note": "yaw/offset/ground/castShadow читаются движком из entity.json; pitch/roll/scale хранятся в overrides.json"
+}

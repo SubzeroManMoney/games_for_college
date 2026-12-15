@@ -1,6 +1,6 @@
 // game/static/game/js/ui.js
-const $ = (id) => document.getElementById(id);
-const svg = (inner) => `<svg viewBox="0 0 24 24">${inner}</svg>`;
+const $ = id => document.getElementById(id);
+const svg = inner => `<svg viewBox="0 0 24 24">${inner}</svg>`;
 
 export const PERKS_S = [
   { n: 'Травник', d: 'Лечение на 50% быстрее.', s: '<path d="M12 3v18M5 8c4 0 7 3 7 7M19 8c-4 0-7 3-7 7" stroke="#8fd14f" stroke-width="2" fill="none"/>' },
@@ -30,64 +30,99 @@ const FACE_DEAD = '<path d="M8 8l8 8M16 8l-8 8" stroke="#7b7b7b" stroke-width="2
 const ALL_STATES = ['idle', 'walk', 'run', 'crouch', 'crawl', 'attack', 'lunge', 'hit', 'down',
   'death', 'vault', 'interact', 'repair', 'heal', 'carry', 'carried', 'hooked', 'stun', 'power'];
 
-const DEV_TOGGLES = [
-  ['noclip', 'NOCLIP · сквозь стены'],
-  ['god', 'GOD · неуязвимость'],
-  ['reveal', 'REVEAL · видеть всех'],
-  ['auto', 'AUTO · идеальные проверки'],
-  ['inf', '∞ · бесконечный снаряд'],
-  ['nocd', '0 CD · без откатов'],
-];
 const DEV_GROUPS = [
-  ['Перемещение', [['tp_aim', 'Прыжок вперёд 12 м'], ['tp_gen', 'К генератору'], ['tp_hook', 'К хуку'],
-    ['tp_gate', 'К воротам'], ['tp_hatch', 'К люку'], ['tp_foe', 'К противнику']]],
-  ['Генераторы и ворота', [['gen_one', 'Дочинить один'], ['gen_half', 'Все по 50%'], ['gen_all', 'Дочинить все'],
-    ['gen_zero', 'Обнулить всё'], ['power', 'Запитать ворота'], ['gates', 'Открыть ворота'], ['collapse', 'Исход через 8 с']]],
-  ['Мир', [['hatch', 'Создать люк'], ['hex_on', 'Включить порчу'], ['hex_off', 'Снять порчу'],
-    ['pal_down', 'Уронить паллеты'], ['pal_up', 'Поднять паллеты'], ['pal_break', 'Сломать паллеты'],
-    ['trap_here', 'Капкан под себя'], ['traps_clear', 'Убрать капканы'], ['chests', 'Закрыть сундуки']]],
-  ['Состояния', [['heal_all', 'Вылечить всех'], ['hurt_all', 'Ранить всех'], ['down_all', 'Положить всех'],
-    ['hook_all', 'Повесить всех'], ['unhook_all', 'Снять с хуков'], ['revive_all', 'Воскресить всех'],
-    ['kill_all', 'Забрать всех', true], ['skill', 'Проверка себе'], ['stun', 'Оглушить себя'], ['blind', 'Ослепить себя']]],
-  ['Прочее', [['bp', '+5000 очков'], ['prep', 'Вернуть отсчёт'], ['end', 'Завершить испытание']]],
+  ['ОТСЧЁТ', [['prep_skip', 'Пропустить отсчёт'], ['prep_extend', 'Отсчёт +60с']]],
+  ['МИР', [
+    ['gen', 'Дочинить генератор'], ['repair_all', 'Все генераторы'], ['power', 'Запитать ворота'],
+    ['gates_open', 'Открыть ворота'], ['collapse_now', 'Исход через 8с'],
+    ['hatch', 'Люк случайно'], ['hatch_here', 'Люк здесь'],
+    ['cleanse', 'Снять проклятие'], ['hex_back', 'Вернуть проклятие'],
+  ]],
+  ['СЕБЯ', [
+    ['heal_self', 'Вылечить'], ['down_self', 'Уронить себя'], ['hook_self', 'На хук'],
+    ['unhook_self', 'Снять с хука'], ['escape_self', 'Сбежать'], ['charges', 'Полный снаряд'],
+    ['cooldowns', 'Сбросить КД'], ['skill', 'Проверка себе'], ['stun', 'Оглушить себя'], ['veil', 'Пелена вкл/выкл'],
+  ]],
+  ['ДВИЖЕНИЕ', [
+    ['noclip', 'NOCLIP', 'toggle'], ['god', 'GOD MODE', 'toggle'], ['reveal', 'ВИДЕТЬ ВСЁ', 'toggle'],
+    ['speed_up', 'Скорость +'], ['speed_down', 'Скорость −'], ['speed_reset', 'Скорость 1×'],
+    ['tp_gen', 'К генератору'], ['tp_hook', 'К хуку'], ['tp_gate', 'К воротам'],
+    ['tp_pallet', 'К паллете'], ['tp_killer', 'К монстру'], ['tp_hatch', 'К люку'],
+  ]],
+  ['РЕКВИЗИТ', [
+    ['pallets_down', 'Уронить все'], ['pallets_up', 'Поднять все'], ['break_all', 'Сломать все'],
+    ['traps_here', 'Капкан здесь'], ['clear_traps', 'Убрать капканы'], ['chests_reset', 'Закрыть сундуки'],
+  ]],
+  ['ЖЁСТКО', [['heal_all', 'Вылечить всех'], ['kill_all', 'Забрать всех', 'hot']]],
 ];
+const VIEW_LABEL = { auto: 'от 1-го лица', third: 'от 3-го лица', free: 'свободная камера' };
+
+function polar(cx, cy, r, deg) {
+  const a = (deg - 90) * Math.PI / 180;
+  return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+}
+function arcPath(cx, cy, r, from, to) {
+  const a0 = ((from % 360) + 360) % 360;
+  let span = ((to - from) % 360 + 360) % 360;
+  if (span <= .001) span = .001;
+  const parts = [];
+  const seg = (s, e) => {
+    const [x0, y0] = polar(cx, cy, r, s);
+    const [x1, y1] = polar(cx, cy, r, e);
+    parts.push(`M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${(e - s) > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`);
+  };
+  if (a0 + span <= 360) seg(a0, a0 + span);
+  else { seg(a0, 360); seg(0, a0 + span - 360); }
+  return parts.join(' ');
+}
 
 export const ui = {
-  el: {}, sig: '', prepSig: '', devSig: '',
+  el: {}, sig: '', prepSig: '', mapSig: '',
   skillOn: false, skillData: null, skillFlash: 0, skillPressed: false, skillSeq: -1,
-  skillAngle: 0, skillLocal: 0,
-  pings: [], _toastT: null,
+  skillAngle: 0, skillLocal: 0, skillTurns: 2,
+  pings: [], _toastT: null, _flashT: null,
 
   init() {
-    const ids = ['btnSound', 'meter', 'blood', 'loadBar', 'devBadge', 'scLobby', 'scPrep', 'scPick', 'scOver',
-      'scStudio', 'panelSettings', 'panelDev', 'scrim', 'joinBox', 'roster', 'hostTools', 'diffRow',
-      'prepClock', 'prepRole', 'prepChoices', 'prepKeys', 'objective', 'objText', 'objPips', 'objHex',
-      'objCollapse', 'squad', 'kit', 'hookPips', 'itemSlot', 'perksSurvivor', 'perksKiller', 'statusRow',
-      'action', 'chanBar', 'chanFill', 'actionText', 'skill', 'skillCv', 'skillTip', 'plate', 'pings',
-      'pulse', 'reticle', 'toast', 'log', 'hint', 'gradeTerror', 'gradeBlind', 'gradeCaught',
-      'gradeLocker', 'gradeHit', 'gradeFlash', 'verdict', 'verdictLine', 'rankLine', 'tally',
-      'btnRematch', 'btnStart', 'btnPick', 'pickWho', 'inNick', 'inRoom',
-      'setSound', 'setSens', 'setSensVal', 'setQuality', 'setFx', 'setFxVal', 'setExp', 'setExpVal',
-      'setLantern', 'setFull', 'setResume', 'setLeave', 'setStudio', 'setKeys', 'setDev', 'lockNote',
-      'devClose', 'devToggles', 'devGroups', 'devSpeed', 'devSpeedVal', 'devTelemetry',
-      'paneStatus', 'paneFolders', 'paneManual', 'paneConfig', 'studioReload', 'studioApply', 'studioClose'];
+    const ids = ['btnSound', 'meter', 'blood', 'loadBar', 'lockCue', 'scLobby', 'scPrep', 'scPick',
+      'scOver', 'scStudio', 'scSettings', 'scEditor', 'joinBox', 'roster', 'hostTools', 'diffRow',
+      'mapLine', 'prepClock', 'prepRole', 'prepChoices', 'prepKeys', 'btnSkipPrep',
+      'objective', 'objText', 'objPips', 'objHex', 'objCollapse',
+      'squad', 'kit', 'hookPips', 'itemSlot', 'perksSurvivor', 'perksKiller', 'statusRow',
+      'action', 'chanBar', 'chanFill', 'actionKey', 'actionText', 'skill', 'skillSvg', 'skTicks',
+      'skGood', 'skGreat', 'skNeedle', 'skRing', 'skTurn', 'skillTip', 'plate', 'pings', 'pulse',
+      'reticle', 'toast', 'log', 'hint', 'devTab', 'devBox', 'devRead', 'devBody', 'devClose', 'devView',
+      'gradeTerror', 'gradeBlind', 'gradeCaught', 'gradeLocker', 'gradeHit', 'gradeFlash', 'gradeBeam',
+      'verdict', 'verdictLine', 'rankLine', 'tally', 'btnRematch', 'btnStart', 'btnPick',
+      'pickWho', 'inNick', 'inRoom', 'setSound', 'setSens', 'setSensVal', 'setQuality',
+      'setLantern', 'setBeam', 'setBeamVal', 'setExposure', 'setExposureVal', 'setVeil', 'setVeilVal',
+      'setFull', 'setResume', 'setLeave', 'setStudio', 'setEditor', 'setKeys', 'setNote',
+      'paneStatus', 'paneFolders', 'paneManual', 'paneConfig', 'paneTransform',
+      'studioReload', 'studioApply', 'studioClose', 'viewTag'];
     for (const id of ids) this.el[id] = $(id);
-    this.skillCtx = this.el.skillCv.getContext('2d');
+    let ticks = '';
+    for (let i = 0; i < 36; i++) {
+      const a = i * 10;
+      const [x0, y0] = polar(100, 100, 84, a);
+      const [x1, y1] = polar(100, 100, i % 3 === 0 ? 92 : 89, a);
+      ticks += `<line x1="${x0.toFixed(2)}" y1="${y0.toFixed(2)}" x2="${x1.toFixed(2)}" y2="${y1.toFixed(2)}"/>`;
+    }
+    this.el.skTicks.innerHTML = ticks;
     this.el.setKeys.innerHTML =
       '<b>Управление</b><br><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ход · <kbd>Shift</kbd> бег · <kbd>Ctrl</kbd> присесть<br>'
       + '<kbd>E</kbd> действие · <kbd>Q</kbd> снаряд или сила монстра · <kbd>F</kbd> фонарь<br>'
       + '<kbd>ЛКМ</kbd> удар монстра (удерж. — выпад) · <kbd>SPACE</kbd>/<kbd>ЛКМ</kbd> проверка<br>'
-      + 'Клик по обзору захватывает мышь; без захвата осмотр — перетаскиванием. <kbd>ESC</kbd> — эта панель.';
-    this.el.devToggles.innerHTML = DEV_TOGGLES.map(([k, label]) =>
-      `<button data-dev="${k}" data-toggle="1">${label}</button>`).join('');
-    this.el.devGroups.innerHTML = DEV_GROUPS.map(([title, items]) =>
-      `<div class="devGroup"><h4>${title}</h4><div class="grid">`
-      + items.map(([k, label, warn]) => `<button data-dev="${k}"${warn ? ' class="warn"' : ''}>${label}</button>`).join('')
+      + '<kbd>V</kbd> вид 1-е/3-е лицо · <kbd>C</kbd> свободная камера (только хост)<br>'
+      + 'На отсчёте мышь свободна; когда он закончится — захват включится сам. <kbd>ESC</kbd> — это окно.';
+    this.el.devBody.innerHTML = DEV_GROUPS.map(([title, items]) =>
+      `<div class="devGroup"><span>${title}</span><div class="devBtns">`
+      + items.map(([act, label, kind]) => `<button data-dev="${act}"${kind ? ` data-kind="${kind}"` : ''}>${label}</button>`).join('')
       + '</div></div>').join('');
+    this.el.devView.innerHTML = Object.entries(VIEW_LABEL)
+      .map(([k, v]) => `<button data-view="${k}">${v}</button>`).join('');
   },
 
-  showScreen(name) {
-    for (const s of ['scLobby', 'scPrep', 'scPick', 'scOver', 'scStudio']) this.el[s].hidden = (s !== name);
+  show(name) {
+    for (const s of ['scLobby', 'scPrep', 'scPick', 'scOver', 'scStudio', 'scSettings', 'scEditor']) this.el[s].hidden = (s !== name);
     const inTrial = name === null;
     this.el.btnSound.hidden = !(inTrial || name === 'scPrep' || name === 'scLobby');
     this.el.objective.hidden = !inTrial;
@@ -96,26 +131,19 @@ export const ui = {
     this.el.reticle.hidden = !inTrial;
     this.el.blood.hidden = !inTrial;
     this.el.meter.hidden = !inTrial;
+    if (this.el.viewTag) this.el.viewTag.hidden = !inTrial;
     if (!inTrial) {
       this.el.action.hidden = true;
+      this.el.skill.hidden = true;
       this.el.plate.hidden = true;
       this.el.hint.hidden = true;
+      this.el.lockCue.hidden = true;
       this.el.perksKiller.hidden = true;
       this.el.pings.innerHTML = '';
-      this.el.devBadge.hidden = true;
-      this.setPanel(false);
-      this.setDevPanel(false);
+      this.el.devTab.hidden = true; this.el.devBox.hidden = true;
       this.overlays({});
     }
   },
-
-  setPanel(open) {
-    this.el.panelSettings.hidden = !open;
-    this.el.scrim.hidden = !open;
-  },
-  setDevPanel(open) { this.el.panelDev.hidden = !open; },
-  lockNote(text) { this.el.lockNote.textContent = text; },
-  meterText(text) { this.el.meter.textContent = text; },
 
   loading(label, k) {
     const b = this.el.loadBar;
@@ -124,6 +152,7 @@ export const ui = {
     b.querySelector('i').style.width = Math.round(k * 100) + '%';
     b.querySelector('span').textContent = label;
   },
+
   soundState(on) {
     this.el.btnSound.textContent = on ? 'Звук: вкл' : 'Звук: выкл';
     this.el.btnSound.dataset.on = String(on);
@@ -133,12 +162,24 @@ export const ui = {
   lanternState(on) { this.el.setLantern.textContent = on ? 'вкл' : 'выкл'; this.el.setLantern.dataset.on = String(on); },
   lockState(on) {
     document.body.classList.toggle('locked', on);
-    if (on) this.lockNote('Мышь захвачена. ESC — вернуться в панель.');
+    this.el.setNote.textContent = on ? 'Мышь захвачена — осмотр активен.' : 'Мышь не захвачена.';
   },
-  qualityState(mode) { if (this.el.setQuality.value !== mode) this.el.setQuality.value = mode; },
   sensState(v) { this.el.setSensVal.textContent = v.toFixed(2); },
-  fxState(v) { this.el.setFxVal.textContent = v.toFixed(2); },
-  expState(v) { this.el.setExpVal.textContent = v.toFixed(2); },
+  beamState(v) { this.el.setBeamVal.textContent = v.toFixed(1); },
+  exposureState(v) { this.el.setExposureVal.textContent = v.toFixed(2); },
+  veilState(v) { this.el.setVeilVal.textContent = v.toFixed(1); },
+  cue(on) { this.el.lockCue.hidden = !on; },
+
+  viewState(mode, isHost, killer) {
+    if (this.el.viewTag) {
+      const show = mode !== 'auto' || !killer;
+      this.el.viewTag.hidden = !show;
+      this.el.viewTag.textContent = mode === 'free' ? 'СВОБОДНАЯ КАМЕРА · C'
+        : mode === 'third' ? 'ВИД ОТ 3-ГО ЛИЦА · V' : '';
+    }
+    this.el.devView.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('act', b.dataset.view === mode));
+    this.el.devView.hidden = !isHost;
+  },
 
   lobby(snap) {
     const host = snap.host_slot === snap.my_slot;
@@ -153,6 +194,10 @@ export const ui = {
     r.innerHTML = html;
     this.el.hostTools.hidden = !host;
     this.el.btnStart.disabled = snap.people.length < 2;
+    const W = snap.world || {};
+    const line = `Карта: <b>${this.esc(W.name || 'Болото')}</b> · ${W.size || 100}м · стен ${(W.walls || []).length} · паллет ${(W.pallets || []).length} · моделей ${(W.props || []).length}`;
+    if (this.mapSig !== line) { this.mapSig = line; this.el.mapLine.innerHTML = line; }
+    this.el.mapLine.hidden = false;
     if (this.el.diffRow.dataset.sig !== snap.difficulty) {
       this.el.diffRow.dataset.sig = snap.difficulty;
       this.el.diffRow.innerHTML = Object.entries(snap.difficulties).map(([k, v]) =>
@@ -160,15 +205,18 @@ export const ui = {
     }
   },
 
-  prep(snap, onItem, onMonster) {
+  prep(snap, onItem, onMonster, onSkip) {
     this.el.prepClock.textContent = Math.ceil(snap.prep_left);
     const me = snap.people.find(p => p.me);
     if (!me) return;
     const killer = me.team === 'killer';
+    const host = snap.host_slot === snap.my_slot;
+    this.el.btnSkipPrep.hidden = !host;
+    this.el.btnSkipPrep.onclick = () => onSkip && onSkip();
     this.el.prepRole.innerHTML = killer
       ? 'Ваше обличье: <b style="color:var(--blood3)">МОНСТР</b>'
       : 'Ваша доля: <b style="color:var(--moon)">СТРАННИК</b>';
-    const sig = `${me.team}|${me.item ? me.item.id : ''}|${me.monster}`;
+    const sig = `${me.team}|${me.item ? me.item.id : ''}|${me.monster}|${host}`;
     if (sig === this.prepSig) return;
     this.prepSig = sig;
     const box = this.el.prepChoices;
@@ -191,43 +239,40 @@ export const ui = {
       }
     }
     this.el.prepKeys.innerHTML = killer
-      ? '<b>Монстр — вид от первого лица</b><br><kbd>WASD</kbd> ход · клик по обзору захватывает мышь<br>'
-        + '<kbd>ЛКМ</kbd> удар (удерж. — выпад) · <kbd>SPACE</kbd> удар или проверка · <kbd>Q</kbd> сила<br>'
-        + '<kbd>E</kbd> поднять / повесить / шкаф / сломать паллету / перелезть<br>'
-        + 'Паллеты стоят в проходах между стенами — упавшая перекрывает путь.'
-      : '<b>Странник — вид от третьего лица</b><br><kbd>WASD</kbd> · <kbd>Shift</kbd> бег · <kbd>Ctrl</kbd> присесть<br>'
+      ? '<b>Монстр — вид от первого лица</b><br><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ход · <kbd>ЛКМ</kbd> удар (удерж. — выпад)<br>'
+        + '<kbd>Q</kbd> сила · <kbd>E</kbd> поднять / повесить / шкаф / сломать паллету / перелезть<br>'
+        + 'Пелена: вход 1с, выход 3с, всё это время бить нельзя. Она гнёт пространство за силуэтом.'
+      : '<b>Странник — вид от третьего лица</b><br><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ход · <kbd>Shift</kbd> бег · <kbd>Ctrl</kbd> присесть<br>'
         + '<kbd>E</kbd> чинить / лечить / спасать / ворота / паллета / окно / шкаф / сундук / тотем / люк<br>'
-        + '<kbd>Q</kbd> снаряд · <kbd>SPACE</kbd> или <kbd>ЛКМ</kbd> — проверка · <kbd>F</kbd> фонарь<br>'
-        + 'Проверка считается на вашем компьютере и видна даже с открытой панелью.';
+        + '<kbd>Q</kbd> снаряд · <kbd>SPACE</kbd> или <kbd>ЛКМ</kbd> — проверка (два оборота) · <kbd>F</kbd> фонарь';
   },
 
-  trial(snap, fps, extra) {
+  trial(snap, fps) {
     const me = snap.people.find(p => p.me);
     if (!me) return;
+    this.el.meter.textContent = `${fps} FPS`;
     this.el.blood.textContent = `${me.bp} · ${me.rank}`;
     const killer = me.team === 'killer';
-    const sig = snap.people.map(p => `${p.slot}:${p.hp}:${p.hooked ? p.stage : -1}:${p.dead ? 1 : 0}:${p.escaped ? 1 : 0}:${p.carried ? 1 : 0}:${p.hidden ? 1 : 0}:${p.nick}`).join('|')
+    const sig = snap.people.map(p => `${p.slot}:${p.hp}:${p.hooked ? p.stage : -1}:${p.dead ? 1 : 0}:${p.escaped ? 1 : 0}:${p.carried ? 1 : 0}:${p.locker >= 0 ? 1 : 0}:${p.nick}`).join('|')
       + '#' + (me.item ? me.item.id + Math.round(me.item.charges) : me.monster + Math.round(me.power ? me.power.traps : 0))
       + '#' + snap.gens.map(g => Math.round(g.pct) + (g.done ? 'c' : '') + (g.reg ? 'r' : '') + (g.crew ? 'b' : '')).join(',')
       + '#' + (snap.hexed ? 1 : 0) + (snap.host_slot === snap.my_slot ? 'H' : '') + me.team
       + '#' + snap.stats.taken + '/' + snap.stats.survivors;
-
     if (sig !== this.sig) {
       this.sig = sig;
       let sh = '';
       for (const p of snap.people.filter(p => p.team === 'survivor')) {
         const cls = p.dead ? 'gone' : p.escaped ? 'free' : p.hooked ? 'hook'
-          : p.hidden ? 'hide' : p.hp === 0 ? 'down' : p.hp === 1 ? 'hurt' : '';
+          : p.locker >= 0 ? 'hide' : p.hp === 0 ? 'down' : p.hp === 1 ? 'hurt' : '';
         const st = p.dead ? 'ЗАБРАН' : p.escaped ? (p.way === 'hatch' ? 'ЛЮК' : 'УШЁЛ')
           : p.hooked ? `ХУК ${p.stage + 1}` : p.carried ? 'НЕСУТ' : p.caught ? 'КАПКАН'
-          : p.hidden ? 'В ШКАФУ' : p.hp === 0 ? 'ЛЕЖИТ' : p.hp === 1 ? 'РАНЕН' : 'ЦЕЛ';
-        const sc = p.dead ? '' : p.escaped ? 'free' : p.hooked ? 'hook' : p.hidden ? 'hide' : p.hp === 0 ? 'down' : '';
+          : p.locker >= 0 ? 'В ШКАФУ' : p.hp === 0 ? 'ЛЕЖИТ' : p.hp === 1 ? 'РАНЕН' : 'ЦЕЛ';
+        const sc = p.dead ? '' : p.escaped ? 'free' : p.hooked ? 'hook' : p.locker >= 0 ? 'hide' : p.hp === 0 ? 'down' : '';
         const badge = p.hooked ? `<span class="stage">${p.stage + 1}</span>` : '';
         sh += `<div class="mate${p.me ? ' me' : ''}"><div class="face ${cls}">${svg(p.dead ? FACE_DEAD : FACE)}${badge}</div>`
           + `<div><div class="nm">${this.esc(p.nick)}${p.me ? ' · вы' : ''}</div><div class="st ${sc}">${st}</div></div></div>`;
       }
       this.el.squad.innerHTML = sh;
-
       if (killer) {
         const total = Math.max(1, snap.stats.survivors);
         let hh = '';
@@ -235,7 +280,6 @@ export const ui = {
         hh += `<span class="hookLabel">ЖЕРТВЫ ${snap.stats.taken}/${total}</span>`;
         this.el.hookPips.innerHTML = hh;
       } else this.el.hookPips.innerHTML = '';
-
       let ih = '<div class="slot';
       if (killer) {
         const pw = me.power || {};
@@ -244,9 +288,10 @@ export const ui = {
           const left = 3 - (pw.traps || 0);
           ih += `<span class="cnt">${left}</span><div class="bar"><i style="width:${left / 3 * 100}%"></i></div>`;
         } else if (pw.kind === 'rush') {
-          ih += `<div class="bar"><i style="width:${pw.rush_cd > 0 ? Math.max(0, 100 - pw.rush_cd / 10 * 100) : 100}%"></i></div>`;
+          ih += `<div class="bar"><i style="width:${pw.rush_cd > 0 ? Math.max(0, 100 - pw.rush_cd / 11 * 100) : 100}%"></i></div>`;
         } else {
-          ih += `<div class="bar"><i style="width:${pw.veiled ? 100 : Math.max(0, 100 - (pw.veil_cd || 0) / 2 * 100)}%"></i></div>`;
+          const pct = pw.veil === 'off' ? (pw.veil_cd > 0 ? Math.max(0, 100 - pw.veil_cd / 3 * 100) : 100) : 100;
+          ih += `<div class="bar"><i style="width:${pct}%"></i></div>`;
         }
       } else {
         if (me.item.charges <= 0) ih += ' spent';
@@ -255,117 +300,117 @@ export const ui = {
       }
       ih += '</div>';
       this.el.itemSlot.innerHTML = ih;
-
       const mk = (p, dia) => `<div class="perk ${dia ? 'di' : 'sq'}">${svg(p.s)}<span class="tip"><b>${p.n}</b>${p.d}</span></div>`;
       this.el.perksSurvivor.innerHTML = killer ? '' : PERKS_S.map(p => mk(p, false)).join('');
       this.el.perksKiller.innerHTML = killer ? PERKS_K.map(p => mk(p, true)).join('') : '';
       this.el.perksKiller.hidden = !killer;
-
       this.el.objPips.innerHTML = snap.gens.map(g =>
         `<span class="pip${g.done ? ' done' : (g.reg ? ' reg' : '')}${g.crew && !g.done ? ' busy' : ''}"><i style="opacity:${g.done ? 1 : .22 + g.pct / 160}"></i></span>`).join('');
       this.el.objText.textContent = killer
         ? `ГЕНЕРАТОРЫ ${snap.gens.filter(g => g.done).length}/${snap.need_gens}`
         : `ОСТАЛОСЬ ${Math.max(0, snap.need_gens - snap.gens.filter(g => g.done).length)}`;
       this.el.objHex.hidden = !snap.hexed;
+      const host = snap.host_slot === snap.my_slot;
+      this.el.devTab.hidden = !host;
+      if (!host) this.el.devBox.hidden = true;
     }
-
     let fx = '';
     if (me.blinded) fx += '<span class="sfx bl">ОСЛЕПЛЁН</span>';
     if (me.caught) fx += '<span class="sfx ca">КАПКАН</span>';
     if (me.stunned) fx += '<span class="sfx bl">ОГЛУШЁН</span>';
-    if (me.veiled) fx += '<span class="sfx ve">ПЕЛЕНА</span>';
+    if (me.veil === 'entering') fx += `<span class="sfx ve">ВХОД ${(me.power?.veil_left || 0).toFixed(1)}с</span>`;
+    if (me.veil === 'on') fx += '<span class="sfx ve">ПЕЛЕНА</span>';
+    if (me.veil === 'exiting') fx += `<span class="sfx ve">ВЫХОД ${(me.power?.veil_left || 0).toFixed(1)}с</span>`;
     if (me.tired > 0) fx += `<span class="sfx ti">УСТАЛОСТЬ ${Math.ceil(me.tired)}с</span>`;
     if (me.carried) fx += `<span class="sfx ca">ВЫРЫВАНИЕ ${Math.round((me.wiggle || 0) / 18 * 100)}%</span>`;
     if (me.hp === 1 && me.mend > 0) fx += `<span class="sfx ti">ЛЕЧЕНИЕ ${Math.round(me.mend / 16 * 100)}%</span>`;
+    if (me.noclip) fx += '<span class="sfx nc">NOCLIP</span>';
+    if (me.god) fx += '<span class="sfx nc">GOD</span>';
+    if (me.speed_mul && me.speed_mul !== 1) fx += `<span class="sfx nc">${me.speed_mul.toFixed(2)}×</span>`;
     if (this.el.statusRow.dataset.sig !== fx) { this.el.statusRow.dataset.sig = fx; this.el.statusRow.innerHTML = fx; }
-
     this.el.objCollapse.hidden = snap.collapse_left <= 0;
     if (snap.collapse_left > 0) this.el.objCollapse.textContent = `ИСХОД ${Math.ceil(snap.collapse_left)}с`;
+    this.devPanel(snap, me, fps);
+  },
 
-    const dev = snap.dev;
-    this.el.setDev.hidden = !dev;
-    if (dev) {
-      const dsig = JSON.stringify(dev);
-      if (dsig !== this.devSig) {
-        this.devSig = dsig;
-        this.el.devToggles.querySelectorAll('[data-toggle]').forEach(b => {
-          b.classList.toggle('on', !!dev[b.dataset.dev]);
-        });
-        if (document.activeElement !== this.el.devSpeed) {
-          this.el.devSpeed.value = dev.speed;
-          this.el.devSpeedVal.textContent = Number(dev.speed).toFixed(2);
-        }
-        const tags = [];
-        if (dev.noclip) tags.push('NOCLIP');
-        if (dev.god) tags.push('GOD');
-        if (dev.reveal) tags.push('REVEAL');
-        if (dev.auto) tags.push('AUTO-SKILL');
-        if (dev.inf) tags.push('∞ ITEM');
-        if (dev.nocd) tags.push('0 CD');
-        if (dev.speed !== 1) tags.push('×' + Number(dev.speed).toFixed(2));
-        this.el.devBadge.hidden = tags.length === 0;
-        this.el.devBadge.innerHTML = tags.map(t => `<span>${t}</span>`).join('');
-      }
-      if (!this.el.panelDev.hidden) {
-        const perf = (extra && extra.perf) || null;
-        this.el.devTelemetry.textContent =
-          `фаза ${snap.phase}   тик ${snap.tick}   v${snap.version}\n`
-          + `fps ${fps}   ping ${extra && extra.ping != null ? Math.round(extra.ping) + ' мс' : '—'}\n`
-          + (perf ? `графика ${perf.mode}:${perf.tier} ×${perf.scale.toFixed(2)}\nвызовы ${perf.calls}   треугольники ${perf.tris.toLocaleString('ru')}\n` : '')
-          + `x ${(me.x ?? 0).toFixed(2)}   z ${(me.z ?? 0).toFixed(2)}   yaw ${(me.yaw ?? 0).toFixed(2)}\n`
-          + `генераторы ${snap.stats.gens}/${snap.need_gens}   ворота ${snap.powered ? 'питание' : 'нет'}\n`
-          + `паллеты ↑${snap.pallets.filter(p => p.state === 'up').length} ↓${snap.pallets.filter(p => p.state === 'down').length} ✕${snap.pallets.filter(p => p.state === 'gone').length}\n`
-          + `капканы ${snap.traps.length}   порча ${snap.hexed ? 'да' : 'нет'}   люк ${snap.hatch ? 'да' : 'нет'}\n`
-          + `жертвы ${snap.stats.taken}/${snap.stats.survivors}   побеги ${snap.stats.escapes}`;
-      }
-    } else {
-      this.el.devBadge.hidden = true;
-      this.setDevPanel(false);
-    }
+  devPanel(snap, me, fps) {
+    if (this.el.devBox.hidden) return;
+    const on = v => v ? '<b class="on">ВКЛ</b>' : '<span class="off">выкл</span>';
+    const read = `фаза <b>${snap.phase}</b> · тик ${snap.tick} · v${snap.version} · ${fps} FPS<br>`
+      + `noclip ${on(me.noclip)} · god ${on(me.god)} · видеть всё ${on(me.reveal)}<br>`
+      + `скорость <b>${(me.speed_mul || 1).toFixed(2)}×</b> · xyz <b>${me.x ?? '—'}, ${me.z ?? '—'}</b><br>`
+      + `генераторы <b>${snap.gens.filter(g => g.done).length}/${snap.need_gens}</b> · ворота ${on(snap.powered)}<br>`
+      + `паллеты ↑${snap.pallets.filter(p => p.state === 'up').length} ↓${snap.pallets.filter(p => p.state === 'down').length} ✕${snap.pallets.filter(p => p.state === 'gone').length}`
+      + ` · модели <b>${(snap.props || []).length}</b> · люк ${on(!!snap.hatch)}`;
+    if (this.el.devRead.dataset.sig !== read) { this.el.devRead.dataset.sig = read; this.el.devRead.innerHTML = read; }
+    const toggles = { noclip: me.noclip, god: me.god, reveal: me.reveal };
+    this.el.devBody.querySelectorAll('[data-kind="toggle"]').forEach(b => b.classList.toggle('act', !!toggles[b.dataset.dev]));
   },
 
   overlays(o) {
     this.el.gradeTerror.style.opacity = o.terror || 0;
-    this.el.gradeBlind.style.opacity = o.blind ? .85 : 0;
+    this.el.gradeBlind.style.opacity = o.blind ? .88 : 0;
     this.el.gradeCaught.style.display = o.caught ? 'flex' : 'none';
     this.el.gradeLocker.style.display = o.locker ? 'block' : 'none';
+    this.el.gradeBeam.style.opacity = o.beamGlow || 0;
   },
   flash(el, peak, ms) {
     el.style.transition = 'none'; el.style.opacity = String(peak);
     requestAnimationFrame(() => { el.style.transition = `opacity ${ms}ms ease-out`; el.style.opacity = '0'; });
   },
-  hitFlash() { this.flash(this.el.gradeHit, .85, 450); },
-  goodFlash() { this.flash(this.el.gradeFlash, .5, 300); },
+  hitFlash() { this.flash(this.el.gradeHit, .8, 450); },
+  goodFlash() { this.flash(this.el.gradeFlash, .45, 300); },
   beat() { const p = this.el.pulse; p.classList.remove('beat'); void p.offsetWidth; p.classList.add('beat'); },
 
-  prompt(text, channel, serverNow) {
+  prompt(text, channel, serverNow, key) {
     if (!text) { this.el.action.hidden = true; return; }
     this.el.action.hidden = false;
     this.el.actionText.textContent = text;
+    const k = this.el.actionKey;
+    if (key === 'LMB') { k.className = 'keymouse'; k.textContent = ''; k.hidden = false; }
+    else if (key) { k.className = 'keycap'; k.textContent = key; k.hidden = false; }
+    else { k.hidden = true; }
     if (channel) {
       this.el.chanBar.style.display = 'block';
-      const k = Math.max(0, Math.min(1, (serverNow - channel.at) / channel.dur));
-      this.el.chanFill.style.width = (k * 100) + '%';
+      const p = Math.max(0, Math.min(1, (serverNow - channel.at) / channel.dur));
+      this.el.chanFill.style.width = (p * 100) + '%';
     } else this.el.chanBar.style.display = 'none';
   },
 
   skillStart(sk) {
     this.skillSeq = sk.seq; this.skillOn = true; this.skillData = sk;
     this.skillPressed = false; this.skillLocal = 0; this.skillAngle = 0;
+    this.skillTurns = sk.turns || 2;
+    const el = this.el.skill;
+    el.classList.remove('good', 'great', 'fail', 'pressed');
+    el.hidden = false;
+    const deg = r => r * 180 / Math.PI;
+    this.el.skGood.setAttribute('d', arcPath(100, 100, 72, deg(sk.good[0]), deg(sk.good[1])));
+    this.el.skGreat.setAttribute('d', arcPath(100, 100, 72, deg(sk.great[0]), deg(sk.great[1])));
+    this.el.skNeedle.setAttribute('transform', 'rotate(0 100 100)');
+    this.el.skTurn.textContent = `1 / ${this.skillTurns}`;
     this.el.skillTip.textContent = 'SPACE / ЛКМ';
-    this.el.skill.hidden = false;
   },
   skillVerdict(res) {
     this.skillOn = false; this.skillPressed = true;
     this.skillFlash = res === 'fail' ? -1 : (res === 'great' ? 2 : 1);
+    const el = this.el.skill;
+    el.classList.add('pressed');
+    el.classList.remove('good', 'great', 'fail');
+    el.classList.add(res === 'fail' ? 'fail' : res === 'great' ? 'great' : 'good');
     this.el.skillTip.textContent = res === 'great' ? 'ТОЧНО! +2%' : res === 'good' ? 'ЧИСТО' : 'СРЫВ';
-    setTimeout(() => { this.skillFlash = 0; this.el.skillTip.textContent = 'SPACE / ЛКМ'; }, 480);
+    if (this._flashT) clearTimeout(this._flashT);
+    this._flashT = setTimeout(() => {
+      this.skillFlash = 0;
+      el.classList.remove('good', 'great', 'fail', 'pressed');
+      this.el.skillTip.textContent = 'SPACE / ЛКМ';
+    }, 520);
   },
   skillTick(dt) {
     if (!this.skillOn || !this.skillData) return null;
     this.skillLocal += dt;
     this.skillAngle = this.skillLocal * this.skillData.v;
-    if (this.skillAngle >= Math.PI * 2) return 'fail';
+    if (this.skillAngle >= Math.PI * 2 * this.skillTurns) return 'fail';
     return null;
   },
   skillJudge() {
@@ -385,36 +430,9 @@ export const ui = {
     const wrap = this.el.skill;
     if (!this.skillOn && !this.skillFlash) { wrap.hidden = true; return; }
     wrap.hidden = false;
-    const g = this.skillCtx, W = 360, c = W / 2, R = 140;
-    g.clearRect(0, 0, W, W);
-    g.save(); g.translate(c, c);
-    g.beginPath(); g.arc(0, 0, R + 18, 0, 7); g.fillStyle = 'rgba(5,8,7,.94)'; g.fill();
-    g.lineWidth = 4;
-    g.strokeStyle = this.skillFlash < 0 ? '#c4453f' : this.skillFlash === 2 ? '#8fd14f'
-      : this.skillFlash > 0 ? '#d99a3c' : this.skillPressed ? '#d99a3c' : '#4e6355';
-    g.stroke();
-    g.strokeStyle = 'rgba(148,162,154,.35)'; g.lineWidth = 2;
-    for (let i = 0; i < 36; i++) {
-      const a = i / 36 * Math.PI * 2;
-      g.beginPath();
-      g.moveTo(Math.cos(a) * (R + 6), Math.sin(a) * (R + 6));
-      g.lineTo(Math.cos(a) * (R + 13), Math.sin(a) * (R + 13));
-      g.stroke();
-    }
-    const d = this.skillData;
-    if (d) {
-      g.beginPath(); g.arc(0, 0, R, d.good[0], d.good[1]);
-      g.lineWidth = 22; g.strokeStyle = 'rgba(222,214,195,.9)'; g.stroke();
-      g.beginPath(); g.arc(0, 0, R, d.great[0], d.great[1]);
-      g.lineWidth = 22; g.strokeStyle = '#ffffff'; g.stroke();
-      g.rotate(Math.min(Math.PI * 2, this.skillAngle));
-      g.beginPath(); g.moveTo(0, 20); g.lineTo(0, -R - 6);
-      g.lineWidth = 5; g.strokeStyle = this.skillPressed ? '#f0b95c' : '#f6f1e4';
-      g.shadowColor = 'rgba(0,0,0,.9)'; g.shadowBlur = 8; g.stroke(); g.shadowBlur = 0;
-      g.beginPath(); g.arc(0, 0, 11, 0, 7); g.fillStyle = '#ded6c3'; g.fill();
-      g.beginPath(); g.arc(0, 0, 5, 0, 7); g.fillStyle = '#0d1411'; g.fill();
-    }
-    g.restore();
+    const TAU = Math.PI * 2;
+    this.el.skNeedle.setAttribute('transform', `rotate(${((this.skillAngle % TAU) * 180 / Math.PI).toFixed(2)} 100 100)`);
+    this.el.skTurn.textContent = `${Math.min(this.skillTurns, Math.floor(this.skillAngle / TAU) + 1)} / ${this.skillTurns}`;
   },
 
   plate(nick, sub, killer, x, y) {
@@ -460,8 +478,9 @@ export const ui = {
 
   studio(rows, folders, aliases) {
     let h = `<p>Найдено своих моделей: <b style="color:var(--witch)">${rows.filter(r => r.custom).length}</b> из ${rows.length}.
-      Остальное рисуют процедурные заглушки — игра играбельна в любом случае.</p>`;
-    h += `<table class="assetTable"><thead><tr><th>Сущность</th><th>Источник</th><th>Формат</th><th>Геометрия</th><th>Анимации</th></tr></thead><tbody>`;
+      Остальное рисуют процедурные заглушки. Поворот, размер и сдвиг любой модели правятся
+      во вкладке <b>Трансформы</b> — прямо здесь, без редактирования файлов.</p>`;
+    h += '<table class="assetTable"><thead><tr><th>Сущность</th><th>Источник</th><th>Формат</th><th>Геометрия</th><th>Трансформ</th><th>Анимации</th></tr></thead><tbody>';
     for (const r of rows) {
       const pill = r.error ? '<span class="pill err">ОШИБКА</span>'
         : r.custom ? '<span class="pill ok">СВОЯ</span>' : '<span class="pill fb">ЗАГЛУШКА</span>';
@@ -469,23 +488,32 @@ export const ui = {
       const have = new Set(r.states || []);
       const need = r.entity.startsWith('monster') || r.entity === 'survivor' ? ALL_STATES : ['idle', 'working', 'done', 'open'];
       const clips = need.map(s => `<span class="clipTag${have.has(s) ? ' have' : ''}">${s}</span>`).join('');
-      const extra = (r.animFiles || []).length ? `<div style="font-size:10px;color:var(--dim);margin-top:3px">файлов анимаций: ${r.animFiles.length}${r.hasConfig ? ' · entity.json' : ''}</div>` : '';
+      const extra = (r.animFiles || []).length
+        ? `<div style="font-size:10px;color:var(--dim);margin-top:3px">файлов анимаций: ${r.animFiles.length}${r.hasConfig ? ' · entity.json' : ''}</div>` : '';
       const note = r.error ? `<div style="color:var(--blood3);font-size:11px">${this.esc(r.error)}</div>`
         : (!r.custom && r.reason ? `<div style="font-size:11px;color:var(--dim)">${this.esc(r.reason)}</div>` : '');
-      h += `<tr class="${r.custom ? 'custom' : ''}"><td><span class="ent">${r.entity}</span>${note}</td>`
+      const o = r.override;
+      const tr = o
+        ? `<span class="pill ok">изменён</span><div style="font-size:10px;color:var(--ash);margin-top:3px;font-family:var(--mono)">Y ${o.yaw}° · X ${o.pitch}° · Z ${o.roll}°<br>${o.scale}× · ${o.ox}/${o.oy}/${o.oz}</div>`
+        : '<span class="pill fb">по умолчанию</span>';
+      h += `<tr class="${r.custom ? 'custom' : ''}"><td><span class="ent">${this.esc(r.entity)}</span>${note}</td>`
         + `<td>${pill}<div style="font-size:11px;margin-top:3px">${this.esc(r.source || '')}</div></td>`
         + `<td>${r.format ? r.format.toUpperCase() : '—'}${r.mb ? `<div style="font-size:10px;color:var(--dim)">${r.mb} МБ</div>` : ''}</td>`
-        + `<td>${geo2}</td><td><div class="clipList">${clips}</div>${extra}</td></tr>`;
+        + `<td>${geo2}</td><td>${tr}<button class="stEdit" data-edit="${this.esc(r.entity)}">править</button></td>`
+        + `<td><div class="clipList">${clips}</div>${extra}</td></tr>`;
     }
-    h += '</tbody></table><h3>Ключевые слова для имён анимаций</h3><div class="clipList">';
+    h += '</tbody></table>';
+    h += '<h3>Ключевые слова для имён анимаций</h3><div class="clipList">';
     for (const st in (aliases || {})) h += `<span class="clipTag have">${st} ← ${(aliases[st] || []).join(', ')}</span>`;
     h += '</div>';
     this.el.paneStatus.innerHTML = h;
-    this.el.paneFolders.innerHTML = folders.map(f =>
-      `<div class="folderRow"><div><code>${this.esc(f.path)}</code>
-        <div style="font-size:11px;color:var(--dim);margin-top:4px">URL: ${this.esc(f.url)}${f.exists ? '' : ' · папки пока нет — создайте её'}</div></div>
-        <div class="meta">${f.exists ? `${f.files} файлов · ${f.mb} МБ` : 'нет'}</div></div>`).join('')
-      + `<p class="warn">Корневая папка <code>assets/</code> имеет приоритет. Файлы отдаются без кэша.</p>`;
+
+    let f = folders.map(row =>
+      `<div class="folderRow"><div><code>${this.esc(row.path)}</code>`
+      + `<div style="font-size:11px;color:var(--dim);margin-top:4px">URL: ${this.esc(row.url)}${row.exists ? '' : ' · папки пока нет — создайте её'}</div></div>`
+      + `<div class="meta">${row.exists ? `${row.files} файлов · ${row.mb} МБ` : 'нет'}</div></div>`).join('');
+    f += '<p class="warn">Корневая папка <code>assets/</code> имеет приоритет над <code>game/static/game/assets/</code>. Трансформы из браузера пишутся в <code>assets/overrides.json</code> и применяются поверх <code>entity.json</code>.</p>';
+    this.el.paneFolders.innerHTML = f;
   },
 
   over(snap) {
@@ -503,8 +531,7 @@ export const ui = {
     this.el.tally.innerHTML = [
       [`${mm}:${String(ss).padStart(2, '0')}`, 'ДЛИЛОСЬ'],
       [`${s.gens}/${s.need}`, 'ГЕНЕРАТОРЫ'], [s.hooks, 'ХУКИ'], [s.escapes, 'ПОБЕГИ'],
-      [s.taken, 'ЖЕРТВЫ'], [me ? me.bp : 0, 'ВАШИ ОЧКИ'], [total, 'ОЧКИ ВСЕХ'],
-      [snap.people.length, 'ЛЮДЕЙ'],
+      [s.taken, 'ЖЕРТВЫ'], [me ? me.bp : 0, 'ВАШИ ОЧКИ'], [total, 'ОЧКИ ВСЕХ'], [snap.people.length, 'ЛЮДЕЙ'],
     ].map(([v, l]) => `<div class="cell"><b>${v}</b><span>${l}</span></div>`).join('');
     this.el.btnRematch.hidden = snap.host_slot !== snap.my_slot;
   },

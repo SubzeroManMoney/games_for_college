@@ -1,14 +1,17 @@
 # game/assets.py
-"""Scans the drop-in asset folders and describes what the client may load.
+"""Scans drop-in asset folders and describes what the client may load.
 
 Two roots are merged, project-level `assets/` wins over the app's static copy:
     <project>/assets/...
     game/static/game/assets/...
-Everything is optional. Missing pieces fall back to procedural stand-ins.
+Everything is optional; missing pieces fall back to procedural stand-ins.
+
+`overrides.json` stores browser-made transforms (rotation, scale, offset, tint,
+shadows) so a model can be fixed without touching the source file.
 """
 import json
 import mimetypes
-import os
+import re
 from pathlib import Path
 
 from django.conf import settings
@@ -16,15 +19,16 @@ from django.conf import settings
 MODEL_PRIORITY = ('.glb', '.gltf', '.fbx', '.obj')
 ANIM_EXT = ('.fbx', '.glb', '.gltf')
 TEX_EXT = ('.png', '.jpg', '.jpeg', '.webp')
+OVERRIDE_FILE = 'overrides.json'
 
 ENTITIES = (
     'survivor', 'monster_morok', 'monster_kapkan', 'monster_kolotun',
     'generator', 'pallet', 'locker', 'chest', 'totem', 'totem_hex',
     'hook', 'hatch', 'gate', 'window', 'tree', 'rock', 'grave', 'fence',
-    'wall', 'ground', 'trap',
+    'wall', 'ground', 'trap', 'lantern_post', 'shrine', 'cart', 'stump',
+    'reed_clump', 'barrel', 'crate', 'bones',
 )
 
-# Canonical animation states -> filename / clip-name fragments worth guessing.
 ANIM_ALIASES = {
     'idle': ('idle', 'stand', 'breathing', 'ожидание'),
     'walk': ('walk', 'walking', 'ходьба'),
@@ -50,6 +54,8 @@ ANIM_ALIASES = {
     'open': ('open', 'открытие'),
 }
 
+HEX = re.compile(r'^#[0-9a-fA-F]{6}$')
+
 
 def roots():
     out = []
@@ -59,6 +65,99 @@ def roots():
     out.append((Path(settings.BASE_DIR) / 'game' / 'static' / 'game' / 'assets',
                 settings.STATIC_URL + 'game/assets/'))
     return out
+
+
+def write_root():
+    for root, _ in roots():
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            probe = root / '.write_probe'
+            probe.write_text('ok', 'utf-8')
+            probe.unlink()
+            return root
+        except OSError:
+            continue
+    return None
+
+
+def _num(v, lo, hi, default=0.):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    if f != f or f in (float('inf'), float('-inf')):
+        return default
+    return max(lo, min(hi, f))
+
+
+def clean_override(raw):
+    if not isinstance(raw, dict):
+        return None
+    tint = str(raw.get('tint') or '')
+    return {
+        'yaw': round(_num(raw.get('yaw'), -360, 360, 0.), 2),
+        'pitch': round(_num(raw.get('pitch'), -360, 360, 0.), 2),
+        'roll': round(_num(raw.get('roll'), -360, 360, 0.), 2),
+        'scale': round(_num(raw.get('scale', 1), .05, 20, 1.), 3),
+        'ox': round(_num(raw.get('ox'), -60, 60, 0.), 3),
+        'oy': round(_num(raw.get('oy'), -60, 60, 0.), 3),
+        'oz': round(_num(raw.get('oz'), -60, 60, 0.), 3),
+        'ground': bool(raw.get('ground', True)),
+        'shadow': bool(raw.get('shadow', True)),
+        'tint': tint if HEX.match(tint) else '',
+    }
+
+
+def is_default(o):
+    return (not o or (abs(o['yaw']) < 1e-6 and abs(o['pitch']) < 1e-6 and abs(o['roll']) < 1e-6
+                      and abs(o['scale'] - 1) < 1e-6 and abs(o['ox']) < 1e-6
+                      and abs(o['oy']) < 1e-6 and abs(o['oz']) < 1e-6
+                      and o['ground'] and o['shadow'] and not o['tint']))
+
+
+def load_overrides():
+    for root, _ in roots():
+        p = root / OVERRIDE_FILE
+        if not p.is_file():
+            continue
+        try:
+            data = json.loads(p.read_text('utf-8'))
+        except (ValueError, OSError):
+            continue
+        if isinstance(data, dict):
+            out = {}
+            for k, v in data.items():
+                key = re.sub(r'[^A-Za-z0-9_\-]', '', str(k))[:48]
+                cleaned = clean_override(v)
+                if key and cleaned and not is_default(cleaned):
+                    out[key] = cleaned
+            return out
+    return {}
+
+
+def save_override(entity, raw):
+    key = re.sub(r'[^A-Za-z0-9_\-]', '', str(entity or ''))[:48]
+    if not key:
+        return None, 'не указано имя модели'
+    data = load_overrides()
+    cleaned = clean_override(raw)
+    if cleaned is None or is_default(cleaned):
+        data.pop(key, None)
+    else:
+        data[key] = cleaned
+    root = write_root()
+    if root is None:
+        return None, 'папка assets недоступна для записи'
+    (root / OVERRIDE_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=2), 'utf-8')
+    return data, None
+
+
+def reset_overrides():
+    root = write_root()
+    if root is None:
+        return None, 'папка assets недоступна для записи'
+    (root / OVERRIDE_FILE).write_text('{}', 'utf-8')
+    return {}, None
 
 
 def _guess_state(stem):
@@ -79,8 +178,7 @@ def scan():
                 folder = mdir / ent
                 model, fmt = None, None
                 for ext in MODEL_PRIORITY:
-                    hits = sorted(folder.glob(f'*{ext}'))
-                    hits = [h for h in hits if 'anim' not in h.parts]
+                    hits = [h for h in sorted(folder.glob(f'*{ext}')) if 'anim' not in h.parts]
                     if hits:
                         pick = next((h for h in hits if h.stem.lower() in ('model', ent, 'mesh')), hits[0])
                         model, fmt = pick, ext.lstrip('.')
@@ -122,11 +220,12 @@ def scan():
         'known': list(ENTITIES),
         'aliases': ANIM_ALIASES,
         'roots': [str(r) for r, _ in roots()],
+        'overrides': load_overrides(),
+        'writable': write_root() is not None,
     }
 
 
 def resolve(rel):
-    """Safe path lookup across the asset roots; returns Path or None."""
     rel = rel.replace('\\', '/').lstrip('/')
     if '..' in rel.split('/'):
         return None

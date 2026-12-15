@@ -1,19 +1,16 @@
 # game/engine.py
-"""МОРОК — server simulation. Fast, forgiving, LAN-friendly.
+"""МОРОК — server simulation.
 
-Trust model: quick-time verdicts are decided by the client and accepted verbatim;
-every action resolves in the same tick it arrives. No wind-up sleeps, no needle
-re-simulation, no input latency tax.
+Quick-time verdicts come from the client and are accepted verbatim; every action
+resolves in the tick it arrives. The world is per-room data so the editor can
+replace it live, including hand-placed custom models (`props`), which take part
+in collision when marked solid.
 
-Map philosophy: every pallet sits in a real passage between two solid blocks, so
-dropping it actually seals a loop. Windows are holes in the render only — the
-collision rectangle stays solid, so a window can only be crossed by vaulting.
-
-The host additionally owns a sandbox: noclip, godmode, speed scaling, reveal,
-auto-perfect checks, infinite consumables, cooldown bypass and a full set of
-world/state manipulations, all applied server-side and mirrored to the client.
+No crows, no ability announcements: the monster's power is read from the world
+itself, not from a notification.
 """
 import asyncio
+import copy
 import math
 import random
 import time
@@ -22,65 +19,76 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 TAU = math.pi * 2
-SIZE = 100
 EDGE = 1.6
+NOCLIP_EDGE = .6
+BODY_R = .5
+MOVE_EPS = .35
 
-WALLS = [
-    {'x': 0, 'z': 0, 'w': SIZE, 'h': 1},
-    {'x': 0, 'z': SIZE - 1, 'w': SIZE, 'h': 1},
-    {'x': 0, 'z': 0, 'w': 1, 'h': SIZE},
-    {'x': SIZE - 1, 'z': 0, 'w': 1, 'h': SIZE},
-    {'x': 8, 'z': 8, 'w': 12, 'h': 1}, {'x': 8, 'z': 17, 'w': 12, 'h': 1},
-    {'x': 8, 'z': 8, 'w': 1, 'h': 10}, {'x': 19, 'z': 8, 'w': 1, 'h': 10},
-    {'x': 80, 'z': 8, 'w': 12, 'h': 1}, {'x': 80, 'z': 17, 'w': 12, 'h': 1},
-    {'x': 80, 'z': 8, 'w': 1, 'h': 10}, {'x': 91, 'z': 8, 'w': 1, 'h': 10},
-    {'x': 8, 'z': 82, 'w': 12, 'h': 1}, {'x': 8, 'z': 91, 'w': 12, 'h': 1},
-    {'x': 8, 'z': 82, 'w': 1, 'h': 10}, {'x': 19, 'z': 82, 'w': 1, 'h': 10},
-    {'x': 80, 'z': 82, 'w': 12, 'h': 1}, {'x': 80, 'z': 91, 'w': 12, 'h': 1},
-    {'x': 80, 'z': 82, 'w': 1, 'h': 10}, {'x': 91, 'z': 82, 'w': 1, 'h': 10},
-    {'x': 42, 'z': 40, 'w': 16, 'h': 2},
-    {'x': 10, 'z': 30, 'w': 10, 'h': 2}, {'x': 24, 'z': 30, 'w': 10, 'h': 2},
-    {'x': 66, 'z': 26, 'w': 10, 'h': 2}, {'x': 80, 'z': 26, 'w': 10, 'h': 2},
-    {'x': 12, 'z': 44, 'w': 2, 'h': 10}, {'x': 12, 'z': 58, 'w': 2, 'h': 10},
-    {'x': 86, 'z': 40, 'w': 2, 'h': 10}, {'x': 86, 'z': 54, 'w': 2, 'h': 10},
-    {'x': 40, 'z': 52, 'w': 8, 'h': 2}, {'x': 52, 'z': 52, 'w': 8, 'h': 2},
-    {'x': 40, 'z': 66, 'w': 8, 'h': 2}, {'x': 52, 'z': 66, 'w': 8, 'h': 2},
-    {'x': 22, 'z': 74, 'w': 10, 'h': 2}, {'x': 36, 'z': 74, 'w': 10, 'h': 2},
-    {'x': 64, 'z': 76, 'w': 10, 'h': 2}, {'x': 78, 'z': 76, 'w': 10, 'h': 2},
-    {'x': 30, 'z': 34, 'w': 2, 'h': 8}, {'x': 30, 'z': 46, 'w': 2, 'h': 8},
-    {'x': 68, 'z': 58, 'w': 2, 'h': 8}, {'x': 68, 'z': 70, 'w': 2, 'h': 8},
-    {'x': 44, 'z': 88, 'w': 8, 'h': 2}, {'x': 56, 'z': 88, 'w': 8, 'h': 2},
-    {'x': 24, 'z': 20, 'w': 8, 'h': 2}, {'x': 36, 'z': 20, 'w': 8, 'h': 2},
-]
-COVER = [
-    {'x': 36, 'z': 58, 'w': 6, 'h': 2}, {'x': 58, 'z': 32, 'w': 6, 'h': 2},
-    {'x': 20, 'z': 38, 'w': 4, 'h': 2}, {'x': 78, 'z': 88, 'w': 4, 'h': 2},
-    {'x': 58, 'z': 16, 'w': 4, 'h': 2}, {'x': 22, 'z': 58, 'w': 4, 'h': 2},
-]
-WINDOWS = [
-    {'x': 14, 'z': 17.5, 'nx': 0, 'nz': 1},
-    {'x': 86, 'z': 17.5, 'nx': 0, 'nz': 1},
-    {'x': 14, 'z': 82.5, 'nx': 0, 'nz': 1},
-    {'x': 86, 'z': 82.5, 'nx': 0, 'nz': 1},
-    {'x': 50, 'z': 41, 'nx': 0, 'nz': 1},
-]
-PALLETS = [
-    (22, 31, 0), (78, 27, 0), (13, 56, 90), (87, 52, 90),
-    (50, 53, 0), (50, 67, 0), (34, 75, 0), (76, 77, 0),
-    (31, 44, 90), (69, 68, 90), (54, 89, 0), (34, 21, 0),
-]
-LOCKERS = [(10, 10), (18, 15), (82, 10), (90, 15), (10, 84), (18, 89), (82, 84), (90, 89)]
-CHESTS = [(24, 44), (76, 44), (50, 20), (50, 80), (20, 62)]
-TOTEMS = [(6, 50), (94, 50), (50, 96)]
-HATCHES = [(50, 46), (26, 58), (74, 62)]
-GENS = [(6, 6), (94, 6), (6, 94), (94, 94), (50, 60), (26, 88), (74, 12)]
-HOOKS = [(34, 10), (66, 10), (16, 66), (84, 66), (50, 34)]
-GATES = [(0, 50), (SIZE, 50)]
-SPAWN_S = [(46, 8), (49, 8), (52, 8), (55, 8)]
-SPAWN_K = (50, 92)
+DEFAULT_WORLD = {
+    'name': 'Болото',
+    'size': 100,
+    'walls': [
+        {'x': 0, 'z': 0, 'w': 100, 'h': 1}, {'x': 0, 'z': 99, 'w': 100, 'h': 1},
+        {'x': 0, 'z': 0, 'w': 1, 'h': 100}, {'x': 99, 'z': 0, 'w': 1, 'h': 100},
+        {'x': 8, 'z': 8, 'w': 12, 'h': 1}, {'x': 8, 'z': 17, 'w': 12, 'h': 1},
+        {'x': 8, 'z': 8, 'w': 1, 'h': 10}, {'x': 19, 'z': 8, 'w': 1, 'h': 10},
+        {'x': 80, 'z': 8, 'w': 12, 'h': 1}, {'x': 80, 'z': 17, 'w': 12, 'h': 1},
+        {'x': 80, 'z': 8, 'w': 1, 'h': 10}, {'x': 91, 'z': 8, 'w': 1, 'h': 10},
+        {'x': 8, 'z': 82, 'w': 12, 'h': 1}, {'x': 8, 'z': 91, 'w': 12, 'h': 1},
+        {'x': 8, 'z': 82, 'w': 1, 'h': 10}, {'x': 19, 'z': 82, 'w': 1, 'h': 10},
+        {'x': 80, 'z': 82, 'w': 12, 'h': 1}, {'x': 80, 'z': 91, 'w': 12, 'h': 1},
+        {'x': 80, 'z': 82, 'w': 1, 'h': 10}, {'x': 91, 'z': 82, 'w': 1, 'h': 10},
+        {'x': 42, 'z': 40, 'w': 16, 'h': 2},
+        {'x': 10, 'z': 30, 'w': 10, 'h': 2}, {'x': 24, 'z': 30, 'w': 10, 'h': 2},
+        {'x': 66, 'z': 26, 'w': 10, 'h': 2}, {'x': 80, 'z': 26, 'w': 10, 'h': 2},
+        {'x': 12, 'z': 44, 'w': 2, 'h': 10}, {'x': 12, 'z': 58, 'w': 2, 'h': 10},
+        {'x': 86, 'z': 40, 'w': 2, 'h': 10}, {'x': 86, 'z': 54, 'w': 2, 'h': 10},
+        {'x': 40, 'z': 52, 'w': 8, 'h': 2}, {'x': 52, 'z': 52, 'w': 8, 'h': 2},
+        {'x': 40, 'z': 66, 'w': 8, 'h': 2}, {'x': 52, 'z': 66, 'w': 8, 'h': 2},
+        {'x': 22, 'z': 74, 'w': 10, 'h': 2}, {'x': 36, 'z': 74, 'w': 10, 'h': 2},
+        {'x': 64, 'z': 76, 'w': 10, 'h': 2}, {'x': 78, 'z': 76, 'w': 10, 'h': 2},
+        {'x': 30, 'z': 34, 'w': 2, 'h': 8}, {'x': 30, 'z': 46, 'w': 2, 'h': 8},
+        {'x': 68, 'z': 58, 'w': 2, 'h': 8}, {'x': 68, 'z': 70, 'w': 2, 'h': 8},
+        {'x': 44, 'z': 88, 'w': 8, 'h': 2}, {'x': 56, 'z': 88, 'w': 8, 'h': 2},
+        {'x': 24, 'z': 20, 'w': 8, 'h': 2}, {'x': 36, 'z': 20, 'w': 8, 'h': 2},
+    ],
+    'cover': [
+        {'x': 36, 'z': 58, 'w': 6, 'h': 2}, {'x': 58, 'z': 32, 'w': 6, 'h': 2},
+        {'x': 20, 'z': 38, 'w': 4, 'h': 2}, {'x': 78, 'z': 88, 'w': 4, 'h': 2},
+        {'x': 58, 'z': 16, 'w': 4, 'h': 2}, {'x': 22, 'z': 58, 'w': 4, 'h': 2},
+    ],
+    'windows': [
+        {'x': 14, 'z': 17.5, 'nx': 0, 'nz': 1}, {'x': 86, 'z': 17.5, 'nx': 0, 'nz': 1},
+        {'x': 14, 'z': 82.5, 'nx': 0, 'nz': 1}, {'x': 86, 'z': 82.5, 'nx': 0, 'nz': 1},
+        {'x': 50, 'z': 41, 'nx': 0, 'nz': 1},
+    ],
+    'pallets': [
+        {'x': 22, 'z': 31, 'yaw': 0}, {'x': 78, 'z': 27, 'yaw': 0},
+        {'x': 13, 'z': 56, 'yaw': 90}, {'x': 87, 'z': 52, 'yaw': 90},
+        {'x': 50, 'z': 53, 'yaw': 0}, {'x': 50, 'z': 67, 'yaw': 0},
+        {'x': 34, 'z': 75, 'yaw': 0}, {'x': 76, 'z': 77, 'yaw': 0},
+        {'x': 31, 'z': 44, 'yaw': 90}, {'x': 69, 'z': 68, 'yaw': 90},
+        {'x': 54, 'z': 89, 'yaw': 0}, {'x': 34, 'z': 21, 'yaw': 0},
+    ],
+    'gens': [{'x': 6, 'z': 6}, {'x': 94, 'z': 6}, {'x': 6, 'z': 94}, {'x': 94, 'z': 94},
+             {'x': 50, 'z': 60}, {'x': 26, 'z': 88}, {'x': 74, 'z': 12}],
+    'hooks': [{'x': 34, 'z': 10}, {'x': 66, 'z': 10}, {'x': 16, 'z': 66},
+              {'x': 84, 'z': 66}, {'x': 50, 'z': 34}],
+    'lockers': [{'x': 10.5, 'z': 10.5}, {'x': 17.5, 'z': 15}, {'x': 82.5, 'z': 10.5},
+                {'x': 89.5, 'z': 15}, {'x': 10.5, 'z': 84.5}, {'x': 17.5, 'z': 89},
+                {'x': 82.5, 'z': 84.5}, {'x': 89.5, 'z': 89}],
+    'chests': [{'x': 24, 'z': 44}, {'x': 76, 'z': 44}, {'x': 50, 'z': 20},
+               {'x': 50, 'z': 80}, {'x': 20, 'z': 62}],
+    'totems': [{'x': 6, 'z': 50}, {'x': 94, 'z': 50}, {'x': 50, 'z': 96}],
+    'hatches': [{'x': 50, 'z': 46}, {'x': 26, 'z': 58}, {'x': 74, 'z': 62}],
+    'gates': [{'x': 0, 'z': 50}, {'x': 100, 'z': 50}],
+    'spawn_s': [{'x': 46, 'z': 8}, {'x': 49, 'z': 8}, {'x': 52, 'z': 8}, {'x': 55, 'z': 8}],
+    'spawn_k': {'x': 50, 'z': 92},
+    'props': [],
+}
 
 MONSTERS = {
-    'morok': {'name': 'Морок', 'power': 'veil', 'desc': 'Пелена: невидим и быстр, но не может бить.'},
+    'morok': {'name': 'Морок', 'power': 'veil', 'desc': 'Пелена: вход 1с, выход 3с. Гнёт пространство за собой, силуэт остаётся.'},
     'kapkan': {'name': 'Капканщик', 'power': 'traps', 'desc': 'До трёх капканов. Капкан калечит и держит.'},
     'kolotun': {'name': 'Колотун', 'power': 'rush', 'desc': 'Налёт: валит насмерть и щепит паллеты.'},
 }
@@ -90,8 +98,8 @@ ITEMS = {
     'fonar': {'name': 'Фонарь', 'charges': 16.0, 'desc': 'Держите Q — слепит монстра в конусе.'},
 }
 DIFFICULTY = {
-    'krotkiy': {'name': 'Кроткий', 'gen': 1.35, 'killer': .94, 'hook': 75., 'desc': 'Быстрый ремонт, медленный монстр, долгий хук.'},
-    'obychnyy': {'name': 'Обычный', 'gen': 1., 'killer': 1., 'hook': 60., 'desc': 'Ровное испытание.'},
+    'krotkiy': {'name': 'Кроткий', 'gen': 1.35, 'killer': .92, 'hook': 75., 'desc': 'Монстр заметно медленнее, хук долгий.'},
+    'obychnyy': {'name': 'Обычный', 'gen': 1., 'killer': 1., 'hook': 60., 'desc': 'Монстр чуть быстрее — петли и паллеты решают.'},
     'koshmar': {'name': 'Кошмар', 'gen': .85, 'killer': 1.06, 'hook': 45., 'desc': 'Монстр быстрее, хук короче.'},
 }
 
@@ -99,19 +107,22 @@ TICK = .05
 PREP = 22.
 AFK = 30.
 MAX_P = 5
-S_RUN, S_WALK, S_CROUCH, S_CRAWL = 4., 2.26, 1.13, .7
-HIT_V, HIT_T = 6., 1.6
-K_BASE, K_CARRY, VEIL_V = 4.6, 4., 6.
-SWING_R, LUNGE_R, LUNGE_DASH = 2.5, 3.5, 2.6
-CD_HIT, CD_MISS, CONE = 1.5, .8, math.pi / 2.2
-VEIL_CD, UNVEIL_T = 2., .35
-TRAP_CD, TRAP_MAX, TRAP_HOLD = 3., 3, 2.5
-RUSH_CD, RUSH_T, RUSH_V = 10., .55, 15.
+S_RUN, S_WALK, S_CROUCH, S_CRAWL = 4.2, 2.4, 1.2, .9
+HIT_V, HIT_T = 6.6, 2.
+K_BASE, K_CARRY, VEIL_V = 4.35, 3.9, 5.6
+SWING_R, LUNGE_R, LUNGE_DASH = 2.5, 3.4, 2.4
+CD_HIT, CD_MISS, CONE = 2.6, 1.1, math.pi / 2.3
+SWING_SLOW, SWING_SLOW_T = .55, .38
+VEIL_ENTER, VEIL_EXIT, VEIL_CD = 1., 3., 3.
+TRAP_CD, TRAP_MAX, TRAP_HOLD = 3., 3, 2.4
+RUSH_CD, RUSH_T, RUSH_V = 11., .55, 14.
 GEN_NEED = 90.
 GEN_REG = .25 / GEN_NEED * 100.
 GEN_STALL = 2.
-SKILL_T = 1.6
-SKILL_V = TAU / SKILL_T
+SKILL_TURNS = 2
+SKILL_TURN_T = 1.15
+SKILL_T = SKILL_TURNS * SKILL_TURN_T
+SKILL_V = TAU / SKILL_TURN_T
 GOOD_W, GREAT_W = 1.05, .28
 BLEED = 240.
 HEAL_NEED = 16.
@@ -119,14 +130,14 @@ GATE_T = 20.
 TERROR = 32.
 SCRATCH_T = 10.
 WIGGLE_NEED, WIGGLE_PAUSE = 18., 1.5
-BL_R, BL_STEPS = 16., (10., 20., 30.)
+BL_R, BL_STEPS = 16., (14., 26., 38.)
 COLLAPSE = 120.
-PAL_STUN, PAL_BREAK = 2., .9
-VAULT_S, VAULT_K = .18, .45
+PAL_STUN, PAL_BREAK = 2.2, .9
+VAULT_S, VAULT_K = .16, 1.
 DISARM_T, CHEST_T, TOTEM_T = 1.2, 5., 9.
 BLIND_T = 1.2
-CROW_IDLE, CROW_EVERY = 12., 8.
-BODY_R = .5
+HOOK_HANG_Y = 2.74
+DOWN_LIE_Y = .34
 RANKS = ((0, 'Заблудший'), (6000, 'Выживший'), (14000, 'Упрямый'),
          (24000, 'Знающий тропы'), (36000, 'МорОк'))
 
@@ -137,6 +148,26 @@ def rank_of(bp):
         if bp >= need:
             name = title
     return name
+
+
+def prop_rects(W):
+    out = []
+    for g in W.get('gens', []):
+        out.append({'x': g['x'] - .85, 'z': g['z'] - .85, 'w': 1.7, 'h': 1.7})
+    for l in W.get('lockers', []):
+        out.append({'x': l['x'] - .55, 'z': l['z'] - .4, 'w': 1.1, 'h': .8})
+    for c in W.get('chests', []):
+        out.append({'x': c['x'] - .55, 'z': c['z'] - .35, 'w': 1.1, 'h': .7})
+    for h in W.get('hooks', []):
+        out.append({'x': h['x'] - .24, 'z': h['z'] - .24, 'w': .48, 'h': .48})
+    for t in W.get('totems', []):
+        out.append({'x': t['x'] - .17, 'z': t['z'] - .17, 'w': .34, 'h': .34})
+    for p in W.get('props', []):
+        if not p.get('solid'):
+            continue
+        r = max(.15, float(p.get('r', .6)))
+        out.append({'x': p['x'] - r, 'z': p['z'] - r, 'w': r * 2, 'h': r * 2})
+    return out
 
 
 @dataclass
@@ -153,6 +184,8 @@ class Actor:
     hp: int = 2
     running: bool = False
     crouching: bool = False
+    moving: bool = False
+    speed: float = 0.
     fixing: bool = False
     fix_id: Optional[str] = None
     mending: bool = False
@@ -172,9 +205,9 @@ class Actor:
     dead: bool = False
     escaped: bool = False
     escape_way: str = ''
-    veiled: bool = False
+    veil: str = 'off'
+    veil_at: float = 0.
     veil_ready: float = 0.
-    unveil_until: float = 0.
     trap_ready: float = 0.
     rush_ready: float = 0.
     rush_until: float = 0.
@@ -182,6 +215,7 @@ class Actor:
     blind_until: float = 0.
     caught_until: float = 0.
     swinging: float = 0.
+    swing_slow_until: float = 0.
     lunging: bool = False
     swing_ready: float = 0.
     sprint_until: float = 0.
@@ -198,8 +232,6 @@ class Actor:
     burst_until: float = 0.
     tired_until: float = 0.
     was_running: bool = False
-    idle_at: float = 0.
-    crow_at: float = 0.
     bp: int = 0
     seen: float = 0.
     last_input: float = 0.
@@ -214,14 +246,10 @@ class Actor:
     sk_next: float = 0.
     emote: str = ''
     emote_until: float = 0.
-    # host sandbox
-    dev_noclip: bool = False
-    dev_god: bool = False
-    dev_reveal: bool = False
-    dev_auto: bool = False
-    dev_inf: bool = False
-    def_nocd: bool = False
-    dev_speed: float = 1.
+    noclip: bool = False
+    god: bool = False
+    speed_mul: float = 1.
+    reveal: bool = False
 
 
 @dataclass
@@ -288,6 +316,7 @@ class Totem:
 @dataclass
 class Room:
     id: str
+    world: dict = field(default_factory=lambda: copy.deepcopy(DEFAULT_WORLD))
     actors: Dict[str, Actor] = field(default_factory=dict)
     gens: List[Gen] = field(default_factory=list)
     gates: List[Gate] = field(default_factory=list)
@@ -318,6 +347,10 @@ class Room:
     layer: object = None
     group: str = ''
     next_slot: int = 0
+    _solids: list = field(default_factory=list)
+
+    def rebuild_solids(self):
+        self._solids = prop_rects(self.world)
 
 
 class Engine:
@@ -340,9 +373,24 @@ class Engine:
             room = self.rooms.get(rid)
             if room is None:
                 room = Room(id=rid)
+                room.rebuild_solids()
                 self.rooms[rid] = room
             room.layer, room.group = layer, group
             self._wake(room)
+
+    async def set_map(self, rid, pid, world):
+        async with self._get_lock():
+            room = self.rooms.get(rid)
+            if not room or room.host != pid or room.phase not in ('lobby', 'prep'):
+                return
+            from .maps import sanitise
+            room.world = sanitise(world)
+            room.rebuild_solids()
+            if room.phase == 'prep':
+                self._build_trial(room)
+                self._place(room)
+            room.version += 1
+            await self._push(room)
 
     async def join(self, rid, pid, nick, chan):
         async with self._get_lock():
@@ -357,7 +405,7 @@ class Engine:
             room.next_slot += 1
             item = ('aptechka', 'instrumenty', 'fonar')[slot % 3]
             a = Actor(id=pid, nick=nick, chan=chan, slot=slot, item=item,
-                      charges=ITEMS[item]['charges'], seen=time.time(), idle_at=time.time())
+                      charges=ITEMS[item]['charges'], seen=time.time())
             room.actors[pid] = a
             if room.host is None:
                 room.host = pid
@@ -435,6 +483,7 @@ class Engine:
             if a.team != 'killer':
                 return
             a.monster = monster
+            a.veil = 'off'
             room.version += 1
             await self._push(room)
 
@@ -445,12 +494,31 @@ class Engine:
         for pid, a in room.actors.items():
             a.team = 'killer' if pid == room.killer else 'survivor'
 
+    def _build_trial(self, room):
+        W = room.world
+        n = sum(1 for a in room.actors.values() if a.team == 'survivor')
+        spots = list(W['gens'])
+        random.shuffle(spots)
+        room.need_gens = max(1, min(n + 1, len(spots)))
+        room.gens = [Gen(id=f'g{i}', x=spots[i]['x'], z=spots[i]['z']) for i in range(min(len(spots), n + 3))]
+        room.gates = [Gate(x=g['x'], z=g['z']) for g in W['gates']]
+        room.pallets = [Pallet(id=i, x=p['x'], z=p['z'], yaw=p['yaw']) for i, p in enumerate(W['pallets'])]
+        room.lockers = [Locker(id=i, x=c['x'], z=c['z']) for i, c in enumerate(W['lockers'])]
+        room.chests = [Chest(id=i, x=c['x'], z=c['z']) for i, c in enumerate(W['chests'])]
+        room.totems = [Totem(id=i, x=c['x'], z=c['z']) for i, c in enumerate(W['totems'])]
+        if room.totems:
+            random.choice(room.totems).hexed = True
+        room.traps, room.hatch = [], None
+        room.rebuild_solids()
+
     def _place(self, room):
+        W = room.world
         now = time.time()
-        spawns = list(SPAWN_S)
+        spawns = list(W['spawn_s'])
         for a in room.actors.values():
             a.hp = 2
-            a.dead = a.escaped = a.hooked = a.carried = a.veiled = False
+            a.dead = a.escaped = a.hooked = a.carried = False
+            a.veil = 'off'
             a.escape_way = ''
             a.fixing = a.mending = a.using = False
             a.fix_id = a.mend_id = a.carrier = None
@@ -463,21 +531,20 @@ class Engine:
             a.blind_until = a.caught_until = a.rush_until = 0.
             a.channel = None
             a.locker = -1
-            a.swinging = a.swing_ready = a.sprint_until = 0.
-            a.veil_ready = a.unveil_until = a.trap_ready = a.rush_ready = 0.
+            a.swinging = a.swing_ready = a.sprint_until = a.swing_slow_until = 0.
+            a.veil_ready = a.trap_ready = a.rush_ready = 0.
             a.burst_until = a.tired_until = 0.
             a.charges = ITEMS[a.item]['charges']
-            a.idle_at = now
-            a.crow_at = 0.
             a.last_input = 0.
             a.emote, a.emote_until = '', 0.
+            a.moving, a.speed = False, 0.
             a.vault_seq += 1
             if a.team == 'killer':
-                a.x, a.z = SPAWN_K
+                a.x, a.z = W['spawn_k']['x'], W['spawn_k']['z']
                 a.yaw = math.pi
             else:
-                sx, sz = spawns.pop(0) if spawns else (50 + random.randint(-3, 3), 8)
-                a.x, a.z = float(sx), float(sz)
+                sp = spawns.pop(0) if spawns else {'x': W['size'] / 2, 'z': 8}
+                a.x, a.z = float(sp['x']), float(sp['z'])
                 a.yaw = 0.
             a.x, a.z = self._free(room, a, a.x, a.z)
 
@@ -487,18 +554,7 @@ class Engine:
             if not room or room.host != pid or room.phase != 'lobby' or len(room.actors) < 2:
                 return
             self._roles(room)
-            n = sum(1 for a in room.actors.values() if a.team == 'survivor')
-            spots = list(GENS)
-            random.shuffle(spots)
-            room.need_gens = min(n + 1, len(spots))
-            room.gens = [Gen(id=f'g{i}', x=spots[i][0], z=spots[i][1]) for i in range(min(len(spots), n + 3))]
-            room.gates = [Gate(x=g[0], z=g[1]) for g in GATES]
-            room.pallets = [Pallet(id=i, x=p[0], z=p[1], yaw=p[2]) for i, p in enumerate(PALLETS)]
-            room.lockers = [Locker(id=i, x=c[0], z=c[1]) for i, c in enumerate(LOCKERS)]
-            room.chests = [Chest(id=i, x=c[0], z=c[1]) for i, c in enumerate(CHESTS)]
-            room.totems = [Totem(id=i, x=c[0], z=c[1]) for i, c in enumerate(TOTEMS)]
-            random.choice(room.totems).hexed = True
-            room.traps, room.hatch = [], None
+            self._build_trial(room)
             self._place(room)
             for a in room.actors.values():
                 a.bp = 0
@@ -527,16 +583,16 @@ class Engine:
             room.hooks_total = room.escapes_total = room.taken_total = 0
             for a in room.actors.values():
                 a.team, a.bp, a.locker = 'survivor', 0, -1
-                a.dead = a.escaped = a.hooked = a.carried = False
-                a.hp = 2
-                a.x, a.z = 50., 50.
+                a.noclip = a.god = a.reveal = False
+                a.speed_mul = 1.
+                a.veil = 'off'
+                a.x, a.z = room.world['size'] / 2, room.world['size'] / 2
                 a.vault_seq += 1
             self._wake(room)
             room.version += 1
             await self._push(room)
 
-    # ------------------------------------------------------------ sandbox
-    async def dev(self, rid, pid, action, value=None):
+    async def dev(self, rid, pid, action):
         async with self._get_lock():
             room = self.rooms.get(rid)
             if not room or room.host != pid:
@@ -544,203 +600,165 @@ class Engine:
             me = room.actors.get(pid)
             if not me:
                 return
+            W = room.world
             now = time.time()
-            surv = [a for a in room.actors.values() if a.team == 'survivor']
-            other = [a for a in room.actors.values() if a.id != pid]
+            k = room.actors.get(room.killer) if room.killer else None
 
-            if action == 'noclip':
-                me.dev_noclip = not me.dev_noclip
-            elif action == 'god':
-                me.dev_god = not me.dev_god
-            elif action == 'reveal':
-                me.dev_reveal = not me.dev_reveal
-            elif action == 'auto':
-                me.dev_auto = not me.dev_auto
-            elif action == 'inf':
-                me.dev_inf = not me.dev_inf
-                if me.dev_inf:
-                    me.charges = ITEMS[me.item]['charges']
-            elif action == 'nocd':
-                me.def_nocd = not me.def_nocd
-            elif action == 'speed':
-                try:
-                    me.dev_speed = max(.25, min(4., float(value)))
-                except (TypeError, ValueError):
-                    me.dev_speed = 1.
-            elif action == 'tp_aim':
-                d = 12.
-                nx, nz = me.x + math.sin(me.yaw) * d, me.z + math.cos(me.yaw) * d
-                me.x, me.z = (max(.6, min(SIZE - .6, nx)), max(.6, min(SIZE - .6, nz))) if me.dev_noclip \
-                    else self._free(room, me, nx, nz)
+            if action == 'prep_skip':
+                if room.phase == 'prep':
+                    room.prep_end = now
+            elif action == 'prep_extend':
+                if room.phase == 'prep':
+                    room.prep_end = now + 60.
+            elif action == 'noclip':
+                me.noclip = not me.noclip
                 me.vault_seq += 1
+            elif action == 'god':
+                me.god = not me.god
+            elif action == 'reveal':
+                me.reveal = not me.reveal
+            elif action == 'speed_up':
+                me.speed_mul = min(4., round(me.speed_mul + .25, 2))
+            elif action == 'speed_down':
+                me.speed_mul = max(.25, round(me.speed_mul - .25, 2))
+            elif action == 'speed_reset':
+                me.speed_mul = 1.
+            elif action == 'heal_self':
+                me.hp, me.mend_progress, me.dying_at, me.dead = 2, 0., 0., False
+            elif action == 'down_self':
+                if me.team == 'survivor':
+                    me.hp, me.dying_at, me.channel = 0, now, None
+            elif action == 'hook_self':
+                if me.team == 'survivor' and W['hooks']:
+                    hi = self._near_hook(room, me)
+                    if hi < 0:
+                        hi = 0
+                    me.hooked, me.hook_id = True, hi
+                    me.x, me.z = W['hooks'][hi]['x'], W['hooks'][hi]['z']
+                    me.hook_stage, me.hook_at, me.hp = 0, now, 1
+                    me.vault_seq += 1
+            elif action == 'unhook_self':
+                me.hooked, me.hook_id, me.hook_stage = False, -1, 0
+                me.hp = max(1, me.hp)
+                me.x, me.z = self._free(room, me, me.x, me.z + 1.6)
+                me.vault_seq += 1
+            elif action == 'escape_self':
+                if me.team == 'survivor':
+                    me.escaped, me.escape_way = True, 'gate'
+                    room.escapes_total += 1
+                    me.bp += 5000
+            elif action == 'charges':
+                me.charges = ITEMS[me.item]['charges']
+            elif action == 'cooldowns':
+                me.swing_ready = me.veil_ready = me.trap_ready = me.rush_ready = 0.
+                me.tired_until = me.stun_until = me.caught_until = me.blind_until = 0.
+                me.veil = 'off'
+            elif action == 'skill':
+                self._skill_spawn(me, 'gen' if me.team == 'survivor' else 'wiggle', now)
+            elif action == 'stun':
+                me.stun_until = now + PAL_STUN
+            elif action == 'veil':
+                if me.team == 'killer':
+                    me.veil = 'off' if me.veil != 'off' else 'on'
+                    me.veil_at = now
             elif action == 'tp_gen':
                 g = next((g for g in room.gens if not g.done), None) or (room.gens[0] if room.gens else None)
                 if g:
-                    me.x, me.z = self._free(room, me, g.x + 2.2, g.z)
+                    me.x, me.z = self._free(room, me, g.x + 2., g.z + 2.)
                     me.vault_seq += 1
             elif action == 'tp_hook':
-                h = min(HOOKS, key=lambda h: math.hypot(h[0] - me.x, h[1] - me.z))
-                me.x, me.z = self._free(room, me, h[0] + 2.2, h[1])
-                me.vault_seq += 1
+                if W['hooks']:
+                    hi = self._near_hook(room, me)
+                    h = W['hooks'][hi if hi >= 0 else 0]
+                    me.x, me.z = self._free(room, me, h['x'] + 1.9, h['z'])
+                    me.vault_seq += 1
             elif action == 'tp_gate':
                 if room.gates:
                     g = min(room.gates, key=lambda g: math.hypot(g.x - me.x, g.z - me.z))
-                    me.x, me.z = self._free(room, me, g.x + (4 if g.x < 50 else -4), g.z)
+                    me.x, me.z = self._free(room, me, g.x + (3 if g.x < W['size'] / 2 else -3), g.z)
+                    me.vault_seq += 1
+            elif action == 'tp_pallet':
+                if room.pallets:
+                    p = min(room.pallets, key=lambda p: math.hypot(p.x - me.x, p.z - me.z))
+                    me.x, me.z = self._free(room, me, p.x, p.z + 2.)
+                    me.vault_seq += 1
+            elif action == 'tp_killer':
+                if k and k.id != me.id:
+                    me.x, me.z = self._free(room, me, k.x + 2.4, k.z)
                     me.vault_seq += 1
             elif action == 'tp_hatch':
                 if room.hatch:
-                    me.x, me.z = self._free(room, me, room.hatch['x'] + 2., room.hatch['z'])
+                    me.x, me.z = self._free(room, me, room.hatch['x'] + 1.8, room.hatch['z'])
                     me.vault_seq += 1
-            elif action == 'tp_foe':
-                foe = None
-                if me.team == 'killer':
-                    foe = min(surv, key=lambda s: math.hypot(s.x - me.x, s.z - me.z), default=None) if surv else None
-                elif room.killer in room.actors:
-                    foe = room.actors[room.killer]
-                if foe:
-                    me.x, me.z = self._free(room, me, foe.x + 2.4, foe.z)
-                    me.vault_seq += 1
-            elif action == 'gen_one':
+            elif action == 'gen':
                 g = next((g for g in room.gens if not g.done), None)
                 if g:
                     g.pct, g.done = 100., True
                     await self._sfx(room, 'gen_done', g.x, g.z)
-            elif action == 'gen_all':
+            elif action == 'repair_all':
                 for g in room.gens:
                     g.pct, g.done, g.regressing = 100., True, False
-                await self._sfx(room, 'gen_done', 50, 50)
-            elif action == 'gen_half':
-                for g in room.gens:
-                    if not g.done:
-                        g.pct = 50.
-            elif action == 'gen_zero':
-                for g in room.gens:
-                    g.pct, g.done, g.regressing = 0., False, False
-                room.powered = False
-                for gt in room.gates:
-                    gt.pct, gt.open = 0., False
-                room.collapse_end = 0.
             elif action == 'power':
                 for g in room.gens:
                     g.pct, g.done = 100., True
                 room.powered = True
-                await self._sfx(room, 'powered', 50, 50)
-            elif action == 'gates':
+                await self._sfx(room, 'powered', W['size'] / 2, W['size'] / 2)
+            elif action == 'gates_open':
                 room.powered = True
-                for gt in room.gates:
-                    gt.pct, gt.open = GATE_T, True
+                for g in room.gates:
+                    g.pct, g.open = GATE_T, True
                 if not room.collapse_end:
                     room.collapse_end = now + COLLAPSE
-                await self._sfx(room, 'gate_open', 50, 50)
-            elif action == 'collapse':
+            elif action == 'collapse_now':
                 room.collapse_end = now + 8.
-                await self._sfx(room, 'collapse', 50, 50)
+                await self._sfx(room, 'collapse', W['size'] / 2, W['size'] / 2)
             elif action == 'hatch':
-                spot = random.choice(HATCHES)
-                room.hatch = {'x': spot[0], 'z': spot[1]}
-                await self._sfx(room, 'hatch', spot[0], spot[1])
-            elif action == 'hex_on':
+                if W['hatches']:
+                    spot = random.choice(W['hatches'])
+                    room.hatch = {'x': spot['x'], 'z': spot['z']}
+                    await self._sfx(room, 'hatch', spot['x'], spot['z'])
+            elif action == 'hatch_here':
+                room.hatch = {'x': me.x, 'z': me.z}
+                await self._sfx(room, 'hatch', me.x, me.z)
+            elif action == 'cleanse':
                 for t in room.totems:
-                    t.hexed, t.gone = True, False
-            elif action == 'hex_off':
-                for t in room.totems:
-                    if t.hexed:
+                    if t.hexed and not t.gone:
                         t.gone = True
                         await self._sfx(room, 'totem', t.x, t.z)
-            elif action == 'pal_down':
+            elif action == 'hex_back':
+                for t in room.totems:
+                    if t.hexed:
+                        t.gone = False
+            elif action == 'pallets_down':
                 for p in room.pallets:
                     if p.state == 'up':
                         p.state = 'down'
-            elif action == 'pal_up':
+            elif action == 'pallets_up':
                 for p in room.pallets:
                     p.state = 'up'
-            elif action == 'pal_break':
+            elif action == 'break_all':
                 for p in room.pallets:
                     p.state = 'gone'
-            elif action == 'traps_clear':
+            elif action == 'traps_here':
+                if len(room.traps) < 8:
+                    room.traps.append(Trap(id=room.trap_seq, x=me.x, z=me.z))
+                    room.trap_seq += 1
+            elif action == 'clear_traps':
                 room.traps = []
-            elif action == 'trap_here':
-                room.traps.append(Trap(id=room.trap_seq, x=me.x, z=me.z))
-                room.trap_seq += 1
-                await self._sfx(room, 'trap_set', me.x, me.z)
+            elif action == 'chests_reset':
+                for c in room.chests:
+                    c.opened = False
             elif action == 'heal_all':
                 for a in room.actors.values():
                     if a.team == 'survivor' and not a.dead:
-                        a.hp, a.mend_progress, a.dying_at = 2, 0., 0.
-            elif action == 'hurt_all':
-                for a in surv:
-                    if not a.dead and a.hp == 2:
-                        self._hurt(room, a, now)
-            elif action == 'down_all':
-                for a in surv:
-                    if not a.dead:
-                        a.hp, a.dying_at, a.channel = 0, now, None
-                        await self._sfx(room, 'down', a.x, a.z)
-            elif action == 'revive_all':
-                for a in room.actors.values():
-                    if a.team == 'survivor':
-                        a.dead = a.escaped = a.hooked = a.carried = False
-                        a.hp, a.locker, a.hook_stage = 2, -1, 0
-                        a.carrier = None
-                        a.x, a.z = self._free(room, a, a.x, a.z)
-                        a.vault_seq += 1
-                room.taken_total = 0
-                room.escapes_total = 0
-                if room.phase == 'over':
-                    room.phase = 'trial'
-                    room.winner = None
-                    self._wake(room)
+                        a.hp, a.mend_progress = 2, 0.
             elif action == 'kill_all':
-                for a in surv:
-                    if not a.dead:
+                for a in list(room.actors.values()):
+                    if a.team == 'survivor' and not a.dead and not a.escaped:
                         self._take(room, a, now)
-            elif action == 'hook_all':
-                for i, a in enumerate(surv):
-                    if a.dead or a.escaped:
-                        continue
-                    a.hooked, a.carried, a.locker = True, False, -1
-                    a.carrier = None
-                    a.hook_id = i % len(HOOKS)
-                    a.x, a.z = HOOKS[a.hook_id]
-                    a.hook_stage, a.hook_at = 0, now
-                    a.vault_seq += 1
-                    room.hooks_total += 1
-                await self._sfx(room, 'hook', me.x, me.z)
-            elif action == 'unhook_all':
-                for a in surv:
-                    if a.hooked:
-                        a.hooked, a.hook_id, a.hook_stage = False, -1, 0
-                        a.hp = max(1, a.hp)
-                        a.x, a.z = self._free(room, a, a.x, a.z + 1.4)
-                        a.vault_seq += 1
-                await self._sfx(room, 'unhook', me.x, me.z)
-            elif action == 'chests':
-                for c in room.chests:
-                    c.opened = False
-            elif action == 'bp':
-                me.bp += 5000
-            elif action == 'skill':
-                if me.team == 'survivor':
-                    self._skill_spawn(me, 'gen', now)
-            elif action == 'stun':
-                me.stun_until = now + PAL_STUN
-            elif action == 'blind':
-                me.blind_until = now + 3.
-            elif action == 'prep':
-                if room.phase in ('trial', 'over'):
-                    room.phase = 'prep'
-                    room.prep_end = now + PREP
-                    room.winner = None
-                    self._wake(room)
-            elif action == 'end':
-                if room.phase in ('prep', 'trial'):
-                    room.phase = 'over'
-                    room.winner = 'survivors' if any(a.escaped for a in surv) else 'killer'
-                    await self._push(room)
             room.version += 1
             await self._push(room)
 
-    # ------------------------------------------------------------ input
     async def apply_input(self, rid, pid, inp):
         async with self._get_lock():
             room = self.rooms.get(rid)
@@ -752,8 +770,8 @@ class Engine:
             if room.phase not in ('prep', 'trial'):
                 return
             if a.dead or a.escaped or a.hooked or a.carried:
+                a.moving, a.speed = False, 0.
                 return
-
             yaw = inp.get('yaw')
             if isinstance(yaw, (int, float)) and math.isfinite(yaw):
                 a.yaw = float(yaw)
@@ -765,11 +783,8 @@ class Engine:
                 a.burst_until = now + 3.
                 a.tired_until = now + 40.
             a.was_running = a.running
-
             frozen = (now < a.stun_until or now < a.vault_until or now < a.caught_until
                       or now < a.rush_until or a.locker >= 0)
-            if a.dev_noclip:
-                frozen = False
             dx, dz = inp.get('dx', 0), inp.get('dz', 0)
             if not isinstance(dx, (int, float)) or not isinstance(dz, (int, float)):
                 dx = dz = 0
@@ -779,20 +794,18 @@ class Engine:
                 dx, dz = dx / mag, dz / mag
             dt = min(.2, max(0., now - a.last_input)) if a.last_input else TICK
             a.last_input = now
+            px, pz = a.x, a.z
             if not frozen:
                 v = self._speed(room, a, now)
-                raw_x, raw_z = a.x + dx * v * dt, a.z + dz * v * dt
-                if a.dev_noclip:
-                    nx, nz = raw_x, raw_z
-                    lo, hi = .6, SIZE - .6
-                else:
-                    nx, nz = self._slide(room, a, raw_x, raw_z)
-                    lo, hi = EDGE, SIZE - EDGE
+                tx, tz = a.x + dx * v * dt, a.z + dz * v * dt
+                nx, nz = (tx, tz) if a.noclip else self._slide(room, a, tx, tz)
+                lo, hi = (NOCLIP_EDGE, room.world['size'] - NOCLIP_EDGE) if a.noclip else (EDGE, room.world['size'] - EDGE)
                 a.x = max(lo, min(hi, nx))
                 a.z = max(lo, min(hi, nz))
-                if mag > .05:
-                    a.idle_at = now
-            if a.team == 'survivor' and a.running and a.hp > 0 and mag > 0 and not frozen:
+            travelled = math.hypot(a.x - px, a.z - pz)
+            a.speed = travelled / dt if dt > 1e-4 else 0.
+            a.moving = a.speed > MOVE_EPS
+            if a.team == 'survivor' and a.running and a.hp > 0 and a.moving and not frozen:
                 a.scratches.append((round(a.x, 2), round(a.z, 2), now))
             if a.scratches:
                 a.scratches = [s for s in a.scratches if now - s[2] < SCRATCH_T]
@@ -807,18 +820,16 @@ class Engine:
             elif act == 'release':
                 self._drop_hold(a)
 
-            a.using = bool(inp.get('item')) and a.team == 'survivor' and (a.charges > 0 or a.dev_inf) and not frozen
+            a.using = bool(inp.get('item')) and a.team == 'survivor' and a.charges > 0 and not frozen
             if a.using and a.item == 'fonar':
                 k = room.actors.get(room.killer) if room.killer else None
-                if k and not k.veiled:
+                if k and k.veil == 'off':
                     vx, vz = k.x - a.x, k.z - a.z
                     if math.hypot(vx, vz) < 12:
                         off = (math.atan2(vx, vz) - a.yaw + math.pi) % TAU - math.pi
                         if abs(off) < .45:
-                            if not k.dev_god:
-                                k.blind_until = now + BLIND_T
-                            if not a.dev_inf:
-                                a.charges = max(0., a.charges - TICK * 2)
+                            k.blind_until = now + BLIND_T
+                            a.charges = max(0., a.charges - TICK * 2)
 
             if a.team == 'survivor' and a.hp > 0 and inp.get('hold') and not frozen:
                 g = self._near_gen(room, a)
@@ -846,54 +857,48 @@ class Engine:
 
     def _bl(self, a):
         t = a.chase
-        return .6 if t > BL_STEPS[2] else .4 if t > BL_STEPS[1] else .2 if t > BL_STEPS[0] else 0.
+        return .45 if t > BL_STEPS[2] else .3 if t > BL_STEPS[1] else .15 if t > BL_STEPS[0] else 0.
 
     def _speed(self, room, a, now):
-        base = 1.
         if a.team == 'killer':
-            m = DIFFICULTY[room.difficulty]['killer']
+            m = DIFFICULTY[room.difficulty]['killer'] * a.speed_mul
             if now < a.blind_until:
-                base = K_BASE * .45 * m
-            elif a.veiled:
-                base = VEIL_V * m
-            elif now < a.unveil_until:
-                base = K_BASE * .55 * m
+                base = K_BASE * .45
+            elif a.veil == 'on':
+                base = VEIL_V
+            elif a.veil == 'entering':
+                base = K_BASE * 1.05
+            elif a.veil == 'exiting':
+                base = K_BASE * .45
             elif any(s.carried and s.carrier == a.id for s in room.actors.values()):
-                base = K_CARRY * 1.12 * m
+                base = K_CARRY * 1.12
             else:
-                base = (K_BASE + self._bl(a)) * m
-        elif a.hp == 0:
-            base = S_CRAWL
-        elif a.running and now < a.sprint_until:
-            base = HIT_V
-        elif a.running and now < a.burst_until:
-            base = S_RUN * 1.5
-        elif a.crouching:
-            base = S_CROUCH
-        elif a.running:
-            base = S_RUN
-        else:
-            base = S_WALK
-        return base * (a.dev_speed if a.dev_speed else 1.)
+                base = K_BASE + self._bl(a)
+            if now < a.swing_slow_until:
+                base *= SWING_SLOW
+            return base * m
+        base = S_CRAWL if a.hp == 0 else (
+            HIT_V if (a.running and now < a.sprint_until) else
+            S_RUN * 1.5 if (a.running and now < a.burst_until) else
+            S_CROUCH if a.crouching else
+            S_RUN if a.running else S_WALK)
+        return base * a.speed_mul
 
     async def _swing(self, room, a, now, lunge):
-        if not a.def_nocd and (now < a.swing_ready or now < a.unveil_until):
-            return
-        if a.veiled and not a.def_nocd:
+        if now < a.swing_ready or a.veil != 'off':
             return
         if any(s.carried and s.carrier == a.id for s in room.actors.values()):
             return
         a.swinging = now + .32
+        a.swing_slow_until = now + SWING_SLOW_T
         a.lunging = lunge
         a.emote, a.emote_until = 'lunge' if lunge else 'attack', now + .45
         if lunge:
-            raw_x = a.x + math.sin(a.yaw) * LUNGE_DASH
-            raw_z = a.z + math.cos(a.yaw) * LUNGE_DASH
-            if a.dev_noclip:
-                nx, nz = raw_x, raw_z
-            else:
-                nx, nz = self._slide(room, a, raw_x, raw_z)
-            a.x, a.z = max(.6, min(SIZE - .6, nx)), max(.6, min(SIZE - .6, nz))
+            tx, tz = a.x + math.sin(a.yaw) * LUNGE_DASH, a.z + math.cos(a.yaw) * LUNGE_DASH
+            nx, nz = (tx, tz) if a.noclip else self._slide(room, a, tx, tz)
+            lo, hi = EDGE, room.world['size'] - EDGE
+            a.x, a.z = max(lo, min(hi, nx)), max(lo, min(hi, nz))
+            a.vault_seq += 1
         reach = LUNGE_R if lunge else SWING_R
         landed = False
         for pid, s in room.actors.items():
@@ -913,13 +918,14 @@ class Engine:
             await self._sfx(room, 'cry', s.x, s.z)
             await self._sfx(room, 'hit' if s.hp else 'down', s.x, s.z)
             break
-        a.swing_ready = now + (0. if a.def_nocd else (CD_HIT if landed else CD_MISS))
+        a.swing_ready = now + (CD_HIT if landed else CD_MISS)
         if not landed:
             await self._sfx(room, 'whiff', a.x, a.z)
         await self._push(room)
 
     def _hurt(self, room, s, now):
-        if s.dev_god:
+        if s.god:
+            s.emote, s.emote_until = 'hit', now + .3
             return
         if s.hp == 2:
             s.hp = 1
@@ -934,44 +940,44 @@ class Engine:
 
     async def _power(self, room, a, now):
         power = MONSTERS[a.monster]['power']
-        a.emote, a.emote_until = 'power', now + .5
         if power == 'veil':
-            if now >= a.veil_ready or a.def_nocd:
-                a.veiled = not a.veiled
-                if a.veiled:
-                    a.veil_ready = now + (.0 if a.def_nocd else .8)
-                    await self._sfx(room, 'veil_on', a.x, a.z)
-                else:
-                    a.unveil_until = now + (.0 if a.def_nocd else UNVEIL_T)
-                    a.veil_ready = now + (.0 if a.def_nocd else VEIL_CD)
-                    await self._sfx(room, 'veil_off', a.x, a.z)
+            if a.veil == 'off' and now >= a.veil_ready:
+                a.veil, a.veil_at = 'entering', now
+                a.emote, a.emote_until = 'power', now + VEIL_ENTER
+                await self._sfx(room, 'veil_on', a.x, a.z)
+            elif a.veil in ('on', 'entering'):
+                a.veil, a.veil_at = 'exiting', now
+                a.emote, a.emote_until = 'power', now + VEIL_EXIT
+                await self._sfx(room, 'veil_off', a.x, a.z)
         elif power == 'traps':
-            if (now >= a.trap_ready or a.def_nocd) and (len(room.traps) < TRAP_MAX or a.def_nocd):
-                tx, tz = self._free(room, a, a.x + math.sin(a.yaw) * 1.2, a.z + math.cos(a.yaw) * 1.2)
+            if now >= a.trap_ready and len(room.traps) < TRAP_MAX:
+                tx, tz = self._free(room, a, a.x + math.sin(a.yaw) * 1.3, a.z + math.cos(a.yaw) * 1.3)
                 room.traps.append(Trap(id=room.trap_seq, x=tx, z=tz))
                 room.trap_seq += 1
-                a.trap_ready = now + (.0 if a.def_nocd else TRAP_CD)
+                a.trap_ready = now + TRAP_CD
+                a.emote, a.emote_until = 'power', now + .5
                 await self._sfx(room, 'trap_set', a.x, a.z)
         elif power == 'rush':
-            if now >= a.rush_ready or a.def_nocd:
+            if now >= a.rush_ready:
                 a.rush_until = now + RUSH_T
                 a.rush_dir = (math.sin(a.yaw), math.cos(a.yaw))
-                a.rush_ready = now + (.0 if a.def_nocd else RUSH_CD)
-                a.veiled = False
+                a.rush_ready = now + RUSH_CD
+                a.veil = 'off'
+                a.emote, a.emote_until = 'power', now + .5
                 await self._sfx(room, 'rush', a.x, a.z)
 
     async def _interact(self, room, a, now):
+        W = room.world
         a.emote, a.emote_until = 'interact', now + .4
         if a.locker >= 0:
             lk = next((l for l in room.lockers if l.id == a.locker), None)
             if lk:
                 lk.who = None
-                a.x, a.z = self._free(room, a, lk.x, lk.z + 1.6)
+                a.x, a.z = self._free(room, a, lk.x, lk.z + 1.7)
                 a.vault_seq += 1
             a.locker = -1
             await self._sfx(room, 'locker', a.x, a.z)
             return
-
         if a.team == 'killer':
             held = next((s for s in room.actors.values() if s.carried and s.carrier == a.id), None)
             if held:
@@ -979,7 +985,7 @@ class Engine:
                 if hi >= 0:
                     held.carried, held.carrier = False, None
                     held.hooked, held.hook_id = True, hi
-                    held.x, held.z = HOOKS[hi]
+                    held.x, held.z = W['hooks'][hi]['x'], W['hooks'][hi]['z']
                     held.hook_stage, held.hook_at = 0, now
                     held.struggle_fails, held.wiggle = 0, 0.
                     held.sk_on = False
@@ -1021,9 +1027,8 @@ class Engine:
                 return
             pl = self._near_pallet(room, a, 'down')
             if pl:
-                dur = .05 if a.def_nocd else PAL_BREAK
-                a.channel = {'kind': 'break', 'at': now, 'dur': dur}
-                asyncio.create_task(self._later(room.id, a.id, 'break', pl.id, now + dur))
+                a.channel = {'kind': 'break', 'at': now, 'dur': PAL_BREAK}
+                asyncio.create_task(self._later(room.id, a.id, 'break', pl.id, now + PAL_BREAK))
                 await self._sfx(room, 'break_start', a.x, a.z)
                 return
             w = self._near_window(room, a)
@@ -1053,7 +1058,7 @@ class Engine:
             hooked.hook_stage, hooked.struggle_fails = 0, 0
             hooked.sk_on = False
             hooked.sprint_until = now + HIT_T
-            hooked.x, hooked.z = self._free(room, hooked, hooked.x, hooked.z + 1.4)
+            hooked.x, hooked.z = self._free(room, hooked, hooked.x, hooked.z + 1.6)
             hooked.vault_seq += 1
             a.bp += 750
             await self._sfx(room, 'unhook', hooked.x, hooked.z)
@@ -1067,7 +1072,7 @@ class Engine:
         if pl:
             pl.state = 'down'
             k = room.actors.get(room.killer) if room.killer else None
-            if k and math.hypot(k.x - pl.x, k.z - pl.z) < 2.5 and not k.dev_god:
+            if k and math.hypot(k.x - pl.x, k.z - pl.z) < 2.5:
                 k.stun_until = now + PAL_STUN
                 k.channel = None
                 k.rush_until = 0.
@@ -1110,20 +1115,22 @@ class Engine:
             await self._sfx(room, 'locker', lk.x, lk.z)
 
     def _free(self, room, a, x, z):
-        x = max(EDGE, min(SIZE - EDGE, x))
-        z = max(EDGE, min(SIZE - EDGE, z))
-        if a.dev_noclip or not self._blocked(room, a, x, z):
+        S = room.world['size']
+        lo, hi = (NOCLIP_EDGE, S - NOCLIP_EDGE) if a.noclip else (EDGE, S - EDGE)
+        x = max(lo, min(hi, x))
+        z = max(lo, min(hi, z))
+        if a.noclip or not self._blocked(room, a, x, z):
             return (x, z)
-        for r in (.4, .8, 1.2, 1.7, 2.2, 2.8, 3.4, 4.2):
-            for i in range(20):
-                ang = i / 20 * TAU
+        for r in (.4, .8, 1.2, 1.7, 2.2, 2.8, 3.4, 4.2, 5.):
+            for i in range(24):
+                ang = i / 24 * TAU
                 nx, nz = x + math.cos(ang) * r, z + math.sin(ang) * r
-                if EDGE <= nx <= SIZE - EDGE and EDGE <= nz <= SIZE - EDGE and not self._blocked(room, a, nx, nz):
+                if EDGE <= nx <= S - EDGE and EDGE <= nz <= S - EDGE and not self._blocked(room, a, nx, nz):
                     return (nx, nz)
         return (x, z)
 
     def _rects(self, room, a):
-        rects = list(WALLS)
+        rects = list(room.world['walls']) + list(room._solids)
         if a.team == 'killer':
             for pl in room.pallets:
                 if pl.state == 'down':
@@ -1143,6 +1150,8 @@ class Engine:
         return False
 
     def _slide(self, room, a, nx, nz):
+        if a.noclip:
+            return nx, nz
         r = BODY_R
         rects = self._rects(room, a)
         x, z = nx, nz
@@ -1187,7 +1196,7 @@ class Engine:
         a.x, a.z = self._free(room, a, target[0], target[1])
         a.vault_seq += 1
         a.vault_until = now + dur
-        a.emote, a.emote_until = 'vault', now + dur + .1
+        a.emote, a.emote_until = 'vault', now + dur + .12
         a.channel = None
         await self._sfx(room, 'vault', a.x, a.z)
         if loud and room.killer:
@@ -1202,7 +1211,7 @@ class Engine:
                 return
             a = room.actors[pid]
             a.channel = None
-            if a.dead or (time.time() < a.stun_until and not a.dev_god):
+            if a.dead or time.time() < a.stun_until:
                 return
             if kind == 'break':
                 pl = next((p for p in room.pallets if p.id == target), None)
@@ -1242,9 +1251,7 @@ class Engine:
             if not room or pid not in room.actors:
                 return
             a = room.actors[pid]
-            if result not in ('great', 'good', 'fail'):
-                return
-            if not a.sk_on:
+            if result not in ('great', 'good', 'fail') or not a.sk_on:
                 return
             self._skill_apply(room, a, result, time.time())
             room.version += 1
@@ -1272,7 +1279,6 @@ class Engine:
                 asyncio.create_task(self._sfx(room, 'skill_fail', a.x, a.z))
                 if room.killer:
                     asyncio.create_task(self._sfx_to(room, room.killer, 'noise', a.x, a.z))
-                    asyncio.create_task(self._sfx_to(room, room.killer, 'skill_tell', a.x, a.z))
             else:
                 if g and res == 'great':
                     g.pct = min(100., g.pct + 2.)
@@ -1293,11 +1299,12 @@ class Engine:
                 a.wiggle += 1.2
 
     def _take(self, room, a, now):
-        if a.dev_god:
+        if a.god:
             return
         a.dead, a.hooked, a.carried = True, False, False
         a.sk_on = False
         a.channel = None
+        a.moving, a.speed = False, 0.
         if a.locker >= 0:
             lk = next((l for l in room.lockers if l.id == a.locker), None)
             if lk:
@@ -1311,7 +1318,7 @@ class Engine:
         asyncio.create_task(self._sfx(room, 'taken', a.x, a.z))
 
     def _near_gen(self, room, a):
-        best, bd = None, 2.7
+        best, bd = None, 2.8
         for g in room.gens:
             if g.done:
                 continue
@@ -1333,10 +1340,12 @@ class Engine:
         return best
 
     def _near_hook(self, room, a):
-        for i, h in enumerate(HOOKS):
-            if math.hypot(a.x - h[0], a.z - h[1]) < 3.:
-                return i
-        return -1
+        best, bd = -1, 3.
+        for i, h in enumerate(room.world['hooks']):
+            d = math.hypot(a.x - h['x'], a.z - h['z'])
+            if d < bd:
+                bd, best = d, i
+        return best
 
     def _near_gate(self, room, a):
         for i, g in enumerate(room.gates):
@@ -1356,7 +1365,7 @@ class Engine:
 
     def _near_window(self, room, a):
         best, bd = None, 2.2
-        for w in WINDOWS:
+        for w in room.world['windows']:
             d = math.hypot(a.x - w['x'], a.z - w['z'])
             if d < bd:
                 bd, best = d, w
@@ -1371,7 +1380,7 @@ class Engine:
         return best
 
     def _near_locker(self, room, a):
-        best, bd = None, 1.9
+        best, bd = None, 2.
         for l in room.lockers:
             d = math.hypot(a.x - l.x, a.z - l.z)
             if d < bd:
@@ -1457,6 +1466,14 @@ class Engine:
             return
         if room.host not in room.actors:
             room.host = next(iter(room.actors))
+        for a in room.actors.values():
+            if now - a.last_input > .28:
+                a.moving, a.speed = False, 0.
+            if a.veil == 'entering' and now - a.veil_at >= VEIL_ENTER:
+                a.veil, a.veil_at = 'on', now
+            elif a.veil == 'exiting' and now - a.veil_at >= VEIL_EXIT:
+                a.veil, a.veil_at = 'off', now
+                a.veil_ready = now + VEIL_CD
         if room.phase in ('prep', 'trial') and room.killer and room.killer not in room.actors:
             room.phase, room.winner = 'over', 'survivors'
             room.version += 1
@@ -1465,16 +1482,7 @@ class Engine:
             return
         if room.phase == 'prep' and now >= room.prep_end:
             room.phase = 'trial'
-            await self._sfx(room, 'trial_begin', 50, 50)
-        for a in room.actors.values():
-            if a.def_nocd:
-                a.swing_ready = a.veil_ready = a.trap_ready = a.rush_ready = 0.
-                a.unveil_until = a.stun_until = a.caught_until = a.blind_until = 0.
-            if a.dev_inf:
-                a.charges = ITEMS[a.item]['charges']
-                a.tired_until = 0.
-            if a.dev_god and a.team == 'survivor':
-                a.caught_until = 0.
+            await self._sfx(room, 'trial_begin', room.world['size'] / 2, room.world['size'] / 2)
         if room.phase == 'trial':
             await self._trial(room, now)
         room.version += 1
@@ -1482,41 +1490,49 @@ class Engine:
             await self._push(room)
 
     async def _trial(self, room, now):
+        W = room.world
         diff = DIFFICULTY[room.difficulty]
         k = room.actors.get(room.killer) if room.killer else None
 
-        if k and not k.veiled and not k.dead:
-            close = any(s.team == 'survivor' and not s.dead and not s.escaped and not s.hooked
-                        and not s.carried and s.locker < 0
-                        and math.hypot(s.x - k.x, s.z - k.z) < BL_R for s in room.actors.values())
-            hauling = any(s.carried and s.carrier == k.id for s in room.actors.values())
-            k.chase = k.chase + TICK if (close and not hauling) else max(0., k.chase - TICK * 2)
+        if k and not k.dead:
+            if k.veil == 'off':
+                close = any(s.team == 'survivor' and not s.dead and not s.escaped and not s.hooked
+                            and not s.carried and s.locker < 0
+                            and math.hypot(s.x - k.x, s.z - k.z) < BL_R for s in room.actors.values())
+                hauling = any(s.carried and s.carrier == k.id for s in room.actors.values())
+                k.chase = k.chase + TICK if (close and not hauling) else max(0., k.chase - TICK * 2)
+            else:
+                k.chase = max(0., k.chase - TICK * 2)
             if now < k.rush_until:
-                step = RUSH_V * TICK * (k.dev_speed or 1.)
-                rx, rz = k.x + k.rush_dir[0] * step, k.z + k.rush_dir[1] * step
-                nx, nz = (rx, rz) if k.dev_noclip else self._slide(room, k, rx, rz)
+                step = RUSH_V * TICK * k.speed_mul
+                tx, tz = k.x + k.rush_dir[0] * step, k.z + k.rush_dir[1] * step
+                nx, nz = (tx, tz) if k.noclip else self._slide(room, k, tx, tz)
                 moved = math.hypot(nx - k.x, nz - k.z)
-                k.x, k.z = max(.6, min(SIZE - .6, nx)), max(.6, min(SIZE - .6, nz))
+                k.x, k.z = max(EDGE, min(W['size'] - EDGE, nx)), max(EDGE, min(W['size'] - EDGE, nz))
+                k.speed = moved / TICK
+                k.moving = k.speed > MOVE_EPS
                 for pl in room.pallets:
                     if pl.state == 'down' and math.hypot(k.x - pl.x, k.z - pl.z) < 1.8:
                         pl.state = 'gone'
                         asyncio.create_task(self._sfx(room, 'break', pl.x, pl.z))
                 for s in room.actors.values():
                     if s.team == 'survivor' and not s.dead and not s.hooked and not s.carried and not s.escaped and s.locker < 0:
-                        if math.hypot(s.x - k.x, s.z - k.z) < 1.8 and not s.dev_god:
-                            s.hp, s.dying_at, s.sprint_until, s.channel = 0, now, 0., None
+                        if math.hypot(s.x - k.x, s.z - k.z) < 1.8:
+                            if not s.god:
+                                s.hp, s.dying_at = 0, now
+                            s.sprint_until, s.channel = 0., None
                             k.rush_until = 0.
                             k.bp += 750
                             asyncio.create_task(self._sfx(room, 'down', s.x, s.z))
                             break
-                if moved < step * .4 and not k.dev_noclip:
+                if moved < step * .4:
                     k.rush_until = 0.
 
         for t in list(room.traps):
             for s in room.actors.values():
                 if s.team != 'survivor' or s.dead or s.hooked or s.carried or s.escaped or s.locker >= 0:
                     continue
-                if now < s.caught_until or s.dev_god:
+                if now < s.caught_until:
                     continue
                 if math.hypot(s.x - t.x, s.z - t.z) < .95:
                     room.traps = [q for q in room.traps if q.id != t.id]
@@ -1541,10 +1557,9 @@ class Engine:
                 eff = {1: 1., 2: .85, 3: .7, 4: .55}.get(n, .55)
                 rate = n * eff * diff['gen']
                 for a in crew:
-                    if a.using and a.item == 'instrumenty' and (a.charges > 0 or a.dev_inf):
+                    if a.using and a.item == 'instrumenty' and a.charges > 0:
                         rate += .5
-                        if not a.dev_inf:
-                            a.charges = max(0., a.charges - TICK)
+                        a.charges = max(0., a.charges - TICK)
                     if a.hp == 1:
                         rate += .09
                 add = rate / GEN_NEED * 100. * TICK
@@ -1555,8 +1570,6 @@ class Engine:
                 for a in crew:
                     if not a.sk_on and now >= a.sk_next:
                         self._skill_spawn(a, 'gen', now)
-                        if a.dev_auto:
-                            self._skill_apply(room, a, 'great', now)
                 if g.pct >= 100.:
                     g.pct, g.done, g.regressing = 100., True, False
                     for a in crew:
@@ -1568,7 +1581,7 @@ class Engine:
                     g.regressing = False
 
         for a in room.actors.values():
-            if a.sk_on and now - a.sk_at > SKILL_T + .5:
+            if a.sk_on and now - a.sk_at > SKILL_T + .45:
                 self._skill_apply(room, a, 'fail', now)
 
         for patient in room.actors.values():
@@ -1581,10 +1594,9 @@ class Engine:
                        and h.hp > 0 and not h.dead and not h.hooked and not h.carried and h.locker < 0
                        and math.hypot(h.x - patient.x, h.z - patient.z) < 2.5]
             rate = min(2, len(helpers)) * 1.5
-            if patient.using and patient.item == 'aptechka' and (patient.charges > 0 or patient.dev_inf) and patient.hp == 1:
+            if patient.using and patient.item == 'aptechka' and patient.charges > 0 and patient.hp == 1:
                 rate += 1.
-                if not patient.dev_inf:
-                    patient.charges = max(0., patient.charges - TICK)
+                patient.charges = max(0., patient.charges - TICK)
             if rate > 0:
                 patient.mend_progress += rate * TICK
                 if patient.mend_progress >= HEAL_NEED:
@@ -1604,8 +1616,6 @@ class Engine:
                     s.wiggle += TICK
                 if not s.sk_on and now >= s.sk_next:
                     self._skill_spawn(s, 'wiggle', now)
-                    if s.dev_auto:
-                        self._skill_apply(room, s, 'great', now)
                 if s.wiggle >= WIGGLE_NEED:
                     s.carried, s.carrier = False, None
                     s.hp, s.wiggle, s.sk_on = 1, 0., False
@@ -1633,31 +1643,20 @@ class Engine:
                 else:
                     if not s.sk_on and now >= s.sk_next:
                         self._skill_spawn(s, 'struggle', now)
-                        if s.dev_auto:
-                            self._skill_apply(room, s, 'great', now)
                     if elapsed >= diff['hook']:
                         self._take(room, s, now)
-
-        if k:
-            for s in room.actors.values():
-                if s.team != 'survivor' or s.dead or s.escaped or s.hooked or s.carried or s.locker >= 0:
-                    continue
-                if now - s.idle_at > CROW_IDLE and now >= s.crow_at:
-                    s.crow_at = now + CROW_EVERY
-                    await self._sfx_to(room, k.id, 'noise', s.x, s.z)
-                    await self._sfx_to(room, k.id, 'crow', s.x, s.z)
 
         done = sum(1 for g in room.gens if g.done)
         if done >= room.need_gens and not room.powered:
             room.powered = True
-            await self._sfx(room, 'powered', 50, 50)
+            await self._sfx(room, 'powered', W['size'] / 2, W['size'] / 2)
 
         surv = [a for a in room.actors.values() if a.team == 'survivor']
         alive = [a for a in surv if not a.dead and not a.escaped]
-        if len(alive) == 1 and room.hatch is None and len(surv) > 1:
-            spot = random.choice(HATCHES)
-            room.hatch = {'x': spot[0], 'z': spot[1]}
-            await self._sfx(room, 'hatch', spot[0], spot[1])
+        if len(alive) == 1 and room.hatch is None and len(surv) > 1 and W['hatches']:
+            spot = random.choice(W['hatches'])
+            room.hatch = {'x': spot['x'], 'z': spot['z']}
+            await self._sfx(room, 'hatch', spot['x'], spot['z'])
 
         if room.powered:
             for i, gate in enumerate(room.gates):
@@ -1698,13 +1697,23 @@ class Engine:
             room.live = False
             await self._push(room)
 
+    def _veil_k(self, a, now):
+        if a.veil == 'on':
+            return 1.
+        if a.veil == 'entering':
+            return max(0., min(1., (now - a.veil_at) / VEIL_ENTER))
+        if a.veil == 'exiting':
+            return max(0., min(1., 1. - (now - a.veil_at) / VEIL_EXIT))
+        return 0.
+
     def _snap(self, room, my_id):
+        W = room.world
         me = room.actors.get(my_id)
         kview = bool(me and me.team == 'killer')
+        allsee = bool(me and me.reveal)
         lobby = room.phase == 'lobby'
         now = time.time()
         killer = room.actors.get(room.killer) if room.killer else None
-        reveal = bool(me and me.dev_reveal)
         people = []
         for pid, a in room.actors.items():
             row = {'slot': a.slot, 'nick': a.nick, 'team': 'survivor' if lobby else a.team,
@@ -1713,27 +1722,19 @@ class Engine:
                    'bp': a.bp, 'rank': rank_of(a.bp)}
             if a.dead or a.escaped:
                 row.update({'dead': a.dead, 'escaped': a.escaped, 'way': a.escape_way,
-                            'hp': a.hp, 'hooks': a.hooks_done})
+                            'hp': a.hp, 'hooks': a.hooks_done, 'moving': False, 'speed': 0.,
+                            'x': round(a.x, 2), 'z': round(a.z, 2), 'veil': 'off', 'veil_k': 0.})
                 people.append(row)
                 continue
-            if not kview and not reveal and a.team == 'killer' and a.veiled and me and not lobby:
-                if math.hypot(a.x - me.x, a.z - me.z) > 5.:
-                    continue
-            ghost = False
-            if a.locker >= 0 and not (reveal and (kview or a.id == my_id)):
-                row.update({'dead': False, 'escaped': False, 'hp': a.hp, 'locker': a.locker,
-                            'hidden': True, 'hooks': a.hooks_done})
-                people.append(row)
-                continue
-            if a.locker >= 0:
-                ghost = True
+            vk = self._veil_k(a, now)
             row.update({
                 'x': round(a.x, 2), 'z': round(a.z, 2), 'yaw': round(a.yaw, 3),
                 'hp': a.hp if a.team == 'survivor' else None,
                 'running': a.running, 'crouching': a.crouching, 'fixing': a.fixing,
                 'mending': a.mending, 'using': a.using,
+                'moving': a.moving, 'speed': round(a.speed, 2),
                 'swinging': now < a.swinging, 'lunging': a.lunging,
-                'veiled': a.veiled, 'unveiling': now < a.unveil_until,
+                'veil': a.veil, 'veil_k': round(vk, 3), 'veiled': a.veil == 'on',
                 'stunned': now < a.stun_until, 'vaulting': now < a.vault_until,
                 'caught': now < a.caught_until, 'rushing': now < a.rush_until,
                 'hooked': a.hooked, 'stage': a.hook_stage if a.hooked else None,
@@ -1742,32 +1743,35 @@ class Engine:
                 'dead': False, 'escaped': False, 'hooks': a.hooks_done,
                 'monster': a.monster, 'locker': a.locker, 'vault_seq': a.vault_seq,
                 'bloodlust': round(self._bl(a), 1) if a.team == 'killer' else 0,
-                'channel': a.channel, 'ghost': ghost,
+                'channel': a.channel,
                 'emote': a.emote if now < a.emote_until else '',
+                'noclip': a.noclip, 'god': a.god,
             })
-            if (kview or reveal) and a.team == 'survivor':
+            if (kview or allsee) and a.team == 'survivor':
                 row['scratches'] = a.scratches
             if pid == my_id:
                 row['skill'] = {'on': a.sk_on, 'kind': a.sk_kind, 'at': a.sk_at, 'v': SKILL_V,
                                 'good': a.sk_good, 'great': a.sk_great, 'res': a.sk_result,
-                                'seq': a.sk_seq, 'dur': SKILL_T}
+                                'seq': a.sk_seq, 'dur': SKILL_T, 'turns': SKILL_TURNS}
                 row['mend'] = round(a.mend_progress, 1)
                 row['wiggle'] = round(a.wiggle, 1)
                 row['blinded'] = now < a.blind_until
                 row['tired'] = max(0., a.tired_until - now)
-                row['noclip'] = a.dev_noclip
+                row['speed_mul'] = a.speed_mul
+                row['reveal'] = a.reveal
                 row['item'] = {'id': a.item, 'charges': round(a.charges, 1), 'max': ITEMS[a.item]['charges']}
                 if a.team == 'killer':
-                    row['power'] = {'kind': MONSTERS[a.monster]['power'], 'veiled': a.veiled,
+                    row['power'] = {'kind': MONSTERS[a.monster]['power'], 'veil': a.veil,
                                     'veil_cd': max(0., a.veil_ready - now),
+                                    'veil_left': (VEIL_ENTER - (now - a.veil_at)) if a.veil == 'entering'
+                                    else (VEIL_EXIT - (now - a.veil_at)) if a.veil == 'exiting' else 0.,
                                     'trap_cd': max(0., a.trap_ready - now), 'traps': len(room.traps),
                                     'rush_cd': max(0., a.rush_ready - now),
-                                    'unveiling': now < a.unveil_until,
                                     'swing_cd': max(0., a.swing_ready - now)}
             people.append(row)
 
         terror = None
-        if me and me.team == 'survivor' and killer and not killer.veiled and not lobby:
+        if me and me.team == 'survivor' and killer and killer.veil == 'off' and not lobby:
             d = math.hypot(killer.x - me.x, killer.z - me.z)
             if d < TERROR:
                 terror = round(d, 1)
@@ -1775,11 +1779,11 @@ class Engine:
         lockers = []
         for l in room.lockers:
             e = {'id': l.id, 'x': l.x, 'z': l.z, 'open': now - l.opened < 1.2, 'mine': l.who == my_id}
-            if (kview or reveal) and l.who and me and math.hypot(l.x - me.x, l.z - me.z) < 4.5:
+            if (kview or allsee) and l.who and me and math.hypot(l.x - me.x, l.z - me.z) < 4.5:
                 e['breath'] = True
             lockers.append(e)
 
-        snap = {
+        return {
             'version': room.version, 'tick': room.tick, 'phase': room.phase, 'server_t': now,
             'my_id': my_id, 'my_slot': me.slot if me else None,
             'my_team': 'survivor' if lobby else (me.team if me else None),
@@ -1794,7 +1798,7 @@ class Engine:
                      for g in room.gens],
             'need_gens': room.need_gens, 'powered': room.powered,
             'gates': [{'x': g.x, 'z': g.z, 'pct': round(g.pct, 1), 'open': g.open} for g in room.gates],
-            'hooks': [{'x': h[0], 'z': h[1]} for h in HOOKS],
+            'hooks': W['hooks'],
             'pallets': [{'id': p.id, 'x': p.x, 'z': p.z, 'yaw': p.yaw, 'state': p.state} for p in room.pallets],
             'traps': [{'id': t.id, 'x': round(t.x, 2), 'z': round(t.z, 2)} for t in room.traps],
             'lockers': lockers,
@@ -1802,21 +1806,20 @@ class Engine:
             'totems': [{'id': t.id, 'x': t.x, 'z': t.z, 'hexed': t.hexed, 'gone': t.gone} for t in room.totems],
             'hatch': room.hatch,
             'hexed': any(t.hexed and not t.gone for t in room.totems),
-            'windows': WINDOWS, 'walls': WALLS, 'cover': COVER, 'size': SIZE, 'edge': EDGE,
+            'windows': W['windows'], 'walls': W['walls'], 'cover': W['cover'],
+            'props': W.get('props', []),
+            'size': W['size'], 'edge': EDGE, 'noclip_edge': NOCLIP_EDGE,
+            'solids': room._solids,
+            'world': W,
             'terror': terror, 'terror_r': TERROR,
+            'hang_y': HOOK_HANG_Y, 'lie_y': DOWN_LIE_Y,
             'monsters': MONSTERS, 'items': ITEMS, 'difficulties': DIFFICULTY,
             'stats': {'time': max(0., now - room.began) if room.began else 0.,
                       'gens': sum(1 for g in room.gens if g.done), 'need': room.need_gens,
                       'hooks': room.hooks_total, 'escapes': room.escapes_total, 'taken': room.taken_total,
                       'survivors': sum(1 for a in room.actors.values() if a.team == 'survivor')},
+            'killer_pick': room.killer_pick if (lobby and me and room.host == my_id) else None,
         }
-        if me and room.host == my_id:
-            snap['dev'] = {'noclip': me.dev_noclip, 'god': me.dev_god, 'reveal': me.dev_reveal,
-                           'auto': me.dev_auto, 'inf': me.dev_inf, 'nocd': me.def_nocd,
-                           'speed': me.dev_speed}
-            if lobby:
-                snap['killer_pick'] = room.killer_pick
-        return snap
 
 
 engine = Engine()

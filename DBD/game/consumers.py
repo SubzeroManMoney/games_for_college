@@ -69,8 +69,10 @@ class GameConsumer(AsyncWebsocketConsumer):
             await engine.pick_monster(self.room, self.pid, msg.get('monster'))
         elif kind == 'difficulty':
             await engine.set_difficulty(self.room, self.pid, msg.get('value'))
+        elif kind == 'set_map':
+            await engine.set_map(self.room, self.pid, msg.get('world'))
         elif kind == 'dev':
-            await engine.dev(self.room, self.pid, msg.get('action'), msg.get('value'))
+            await engine.dev(self.room, self.pid, msg.get('action'))
         elif kind == 'ping':
             await engine.touch(self.room, self.pid)
             await self.send(json.dumps({'type': 'pong', 't': time.time(), 'echo': msg.get('t')}))
