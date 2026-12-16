@@ -1,10 +1,10 @@
 {
   "monster_morok": {
     "yaw": 180.0,
-    "pitch": 0.0,
+    "pitch": -1.0,
     "roll": 0.0,
     "scale": 0.7,
-    "ox": 0.0,
+    "ox": 0.05,
     "oy": -0.3,
     "oz": 1.65,
     "ground": true,
@@ -16,21 +16,22 @@
       "lunge": "Demo|QK_Pounce_Jump"
     },
     "fp": {
-      "x": -0.03,
-      "y": -0.38,
-      "z": -0.08,
+      "x": 0.0,
+      "y": -0.55,
+      "z": 0.81,
       "pitch": 0.0,
       "yaw": 0.0,
       "roll": 0.0,
-      "scale": 0.24,
-      "spread": 0,
-      "bob": 2.2,
-      "sway": 1.0
+      "scale": 0.31,
+      "spread": 1.7,
+      "bob": 1.0,
+      "sway": 1.0,
+      "punch": 1.0
     },
     "carry": {
-      "ox": -0.49,
+      "ox": 0.72,
       "oy": 2.47,
-      "oz": 1.12,
+      "oz": -0.85,
       "pitch": -90.0,
       "yaw": 0.0,
       "roll": 0.0

@@ -30,30 +30,81 @@ const FACE_DEAD = '<path d="M8 8l8 8M16 8l-8 8" stroke="#7b7b7b" stroke-width="2
 const ALL_STATES = ['idle', 'walk', 'run', 'crouch', 'crawl', 'attack', 'lunge', 'hit', 'down',
   'death', 'vault', 'interact', 'repair', 'heal', 'carry', 'carried', 'hooked', 'stun', 'power'];
 
-const DEV_GROUPS = [
-  ['ОТСЧЁТ', [['prep_skip', 'Пропустить отсчёт'], ['prep_extend', 'Отсчёт +60с']]],
+const SANDBOX = [
   ['МИР', [
-    ['gen', 'Дочинить генератор'], ['repair_all', 'Все генераторы'], ['power', 'Запитать ворота'],
-    ['gates_open', 'Открыть ворота'], ['collapse_now', 'Исход через 8с'],
-    ['hatch', 'Люк случайно'], ['hatch_here', 'Люк здесь'],
-    ['cleanse', 'Снять проклятие'], ['hex_back', 'Вернуть проклятие'],
+    { t: 'btn', a: 'freeze', l: 'заморозить', k: 'toggle' },
+    { t: 'btn', a: 'repair_all', l: 'все генераторы' },
+    { t: 'btn', a: 'power', l: 'запитать' },
+    { t: 'btn', a: 'gates_open', l: 'открыть ворота' },
+    { t: 'btn', a: 'collapse_now', l: 'исход 8с', k: 'hot' },
+    { t: 'btn', a: 'hatch_here', l: 'люк здесь' },
+    { t: 'btn', a: 'cleanse', l: 'снять порчу' },
+    { t: 'btn', a: 'hex_back', l: 'вернуть порчу' },
+    { t: 'btn', a: 'prep_skip', l: 'пропустить отсчёт' },
+    { t: 'btn', a: 'prep_extend', l: 'отсчёт +60с' },
+    { t: 'btn', a: 'restart', l: 'в лобби', k: 'hot' },
+    { t: 'range', a: 'world_speed', l: 'скорость мира', min: .2, max: 3, step: .1, unit: '×' },
+    { t: 'range', a: 'gen_speed', l: 'скорость ремонта', min: .2, max: 6, step: .2, unit: '×' },
+    { t: 'sel', a: 'win_side', l: 'исход', opts: [['survivors', 'странники'], ['killer', 'монстр']] },
+    { t: 'btn', a: 'force_win', l: 'завершить', v: 'win_side', k: 'hot' },
   ]],
   ['СЕБЯ', [
-    ['heal_self', 'Вылечить'], ['down_self', 'Уронить себя'], ['hook_self', 'На хук'],
-    ['unhook_self', 'Снять с хука'], ['escape_self', 'Сбежать'], ['charges', 'Полный снаряд'],
-    ['cooldowns', 'Сбросить КД'], ['skill', 'Проверка себе'], ['stun', 'Оглушить себя'], ['veil', 'Пелена вкл/выкл'],
+    { t: 'btn', a: 'noclip', l: 'noclip', k: 'toggle' },
+    { t: 'btn', a: 'god', l: 'god', k: 'toggle' },
+    { t: 'btn', a: 'reveal', l: 'видеть всё', k: 'toggle' },
+    { t: 'btn', a: 'inf_charges', l: '∞ снаряд', k: 'toggle' },
+    { t: 'btn', a: 'heal_self', l: 'вылечить' },
+    { t: 'btn', a: 'down_self', l: 'уронить' },
+    { t: 'btn', a: 'hook_self', l: 'на хук' },
+    { t: 'btn', a: 'unhook_self', l: 'с хука' },
+    { t: 'btn', a: 'escape_self', l: 'сбежать' },
+    { t: 'btn', a: 'charges', l: 'полный снаряд' },
+    { t: 'btn', a: 'cooldowns', l: 'сброс КД' },
+    { t: 'btn', a: 'skill', l: 'проверка' },
+    { t: 'btn', a: 'stun', l: 'оглушить' },
+    { t: 'btn', a: 'veil', l: 'пелена' },
+    { t: 'btn', a: 'bp', l: '+5000 очков' },
+    { t: 'range', a: 'speed', l: 'моя скорость', min: .25, max: 4, step: .05, unit: '×' },
   ]],
-  ['ДВИЖЕНИЕ', [
-    ['noclip', 'NOCLIP', 'toggle'], ['god', 'GOD MODE', 'toggle'], ['reveal', 'ВИДЕТЬ ВСЁ', 'toggle'],
-    ['speed_up', 'Скорость +'], ['speed_down', 'Скорость −'], ['speed_reset', 'Скорость 1×'],
-    ['tp_gen', 'К генератору'], ['tp_hook', 'К хуку'], ['tp_gate', 'К воротам'],
-    ['tp_pallet', 'К паллете'], ['tp_killer', 'К монстру'], ['tp_hatch', 'К люку'],
+  ['ЦЕЛИ', [
+    { t: 'sel', a: 'target', l: 'игрок', opts: [] },
+    { t: 'btn', a: 'tp_player', l: 'к игроку', v: 'target' },
+    { t: 'btn', a: 'hook_all', l: 'всех на хук' },
+    { t: 'btn', a: 'unhook_all', l: 'всех с хука' },
+    { t: 'btn', a: 'down_all', l: 'всех уронить' },
+    { t: 'btn', a: 'revive_all', l: 'поднять всех' },
+    { t: 'btn', a: 'heal_all', l: 'вылечить всех' },
+    { t: 'btn', a: 'kill_all', l: 'забрать всех', k: 'hot' },
+    { t: 'btn', a: 'blind_killer', l: 'ослепить монстра' },
+    { t: 'btn', a: 'stun_killer', l: 'оглушить монстра' },
+  ]],
+  ['ТЕЛЕПОРТ', [
+    { t: 'btn', a: 'tp_gen', l: 'генератор' },
+    { t: 'btn', a: 'tp_hook', l: 'хук' },
+    { t: 'btn', a: 'tp_gate', l: 'ворота' },
+    { t: 'btn', a: 'tp_pallet', l: 'паллета' },
+    { t: 'btn', a: 'tp_killer', l: 'монстр' },
+    { t: 'btn', a: 'tp_hatch', l: 'люк' },
   ]],
   ['РЕКВИЗИТ', [
-    ['pallets_down', 'Уронить все'], ['pallets_up', 'Поднять все'], ['break_all', 'Сломать все'],
-    ['traps_here', 'Капкан здесь'], ['clear_traps', 'Убрать капканы'], ['chests_reset', 'Закрыть сундуки'],
+    { t: 'btn', a: 'pallets_up', l: 'поднять все' },
+    { t: 'btn', a: 'pallets_down', l: 'уронить все' },
+    { t: 'btn', a: 'break_all', l: 'сломать все' },
+    { t: 'btn', a: 'traps_here', l: 'капкан здесь' },
+    { t: 'btn', a: 'clear_traps', l: 'убрать капканы' },
+    { t: 'btn', a: 'chests_reset', l: 'закрыть сундуки' },
+    { t: 'sel', a: 'prop', l: 'модель', opts: [] },
+    { t: 'btn', a: 'prop_here', l: 'поставить', v: 'prop' },
+    { t: 'btn', a: 'clear_props', l: 'убрать модели', k: 'hot' },
   ]],
-  ['ЖЁСТКО', [['heal_all', 'Вылечить всех'], ['kill_all', 'Забрать всех', 'hot']]],
+  ['ВИЗУАЛ · ЛОКАЛЬНО', [
+    { t: 'btn', a: 'animtag', l: 'названия анимаций', k: 'toggle', local: 1 },
+    { t: 'btn', a: 'wire', l: 'каркас мира', k: 'toggle', local: 1 },
+    { t: 'btn', a: 'hitbox', l: 'коллизии', k: 'toggle', local: 1 },
+    { t: 'range', a: 'fog', l: 'густота тумана', min: 0, max: .12, step: .005, unit: '', local: 1 },
+    { t: 'range', a: 'moon', l: 'сила луны', min: 0, max: 6, step: .2, unit: '', local: 1 },
+    { t: 'sel', a: 'spectate', l: 'наблюдать', opts: [], local: 1 },
+  ]],
 ];
 const VIEW_LABEL = { auto: 'от 1-го лица', third: 'от 3-го лица', free: 'свободная камера' };
 
@@ -77,7 +128,7 @@ function arcPath(cx, cy, r, from, to) {
 }
 
 export const ui = {
-  el: {}, sig: '', prepSig: '', mapSig: '',
+  el: {}, sig: '', prepSig: '', mapSig: '', _sbBuilt: false, _sbLive: new Set(),
   skillOn: false, skillData: null, skillFlash: 0, skillPressed: false, skillSeq: -1,
   skillAngle: 0, skillLocal: 0, skillTurns: 2,
   pings: [], _toastT: null, _flashT: null,
@@ -97,7 +148,7 @@ export const ui = {
       'setLantern', 'setBeam', 'setBeamVal', 'setExposure', 'setExposureVal', 'setVeil', 'setVeilVal',
       'setFull', 'setResume', 'setLeave', 'setEditor', 'setNote',
       'paneStatus', 'paneFolders', 'paneManual', 'paneConfig', 'paneTransform',
-      'studioReload', 'studioApply', 'studioClose', 'viewTag'];
+      'studioReload', 'studioApply', 'studioClose', 'viewTag', 'animTag'];
     for (const id of ids) this.el[id] = $(id);
     let ticks = '';
     for (let i = 0; i < 36; i++) {
@@ -107,12 +158,78 @@ export const ui = {
       ticks += `<line x1="${x0.toFixed(2)}" y1="${y0.toFixed(2)}" x2="${x1.toFixed(2)}" y2="${y1.toFixed(2)}"/>`;
     }
     this.el.skTicks.innerHTML = ticks;
-    this.el.devBody.innerHTML = DEV_GROUPS.map(([title, items]) =>
-      `<div class="devGroup"><span>${title}</span><div class="devBtns">`
-      + items.map(([act, label, kind]) => `<button data-dev="${act}"${kind ? ` data-kind="${kind}"` : ''}>${label}</button>`).join('')
-      + '</div></div>').join('');
     this.el.devView.innerHTML = Object.entries(VIEW_LABEL)
       .map(([k, v]) => `<button data-view="${k}">${v}</button>`).join('');
+    this.buildSandbox();
+  },
+
+  buildSandbox() {
+    if (this._sbBuilt) return;
+    this._sbBuilt = true;
+    this.el.devBody.innerHTML = SANDBOX.map(([title, items]) =>
+      `<div class="sbGroup"><span class="sbTitle">${title}</span>`
+      + items.map(it => {
+        if (it.t === 'btn') {
+          return `<button data-act="${it.a}"${it.k ? ` data-kind="${it.k}"` : ''}${it.v ? ` data-val="${it.v}"` : ''}${it.local ? ' data-local="1"' : ''}>${it.l}</button>`;
+        }
+        if (it.t === 'range') {
+          return `<label class="sbRow"><span>${it.l}</span><span class="stCtl">
+            <input type="range" data-set="${it.a}" min="${it.min}" max="${it.max}" step="${it.step}"${it.local ? ' data-local="1"' : ''}>
+            <b data-out="${it.a}">—</b></span></label>`;
+        }
+        return `<label class="sbRow"><span>${it.l}</span>
+          <select data-sel="${it.a}"${it.local ? ' data-local="1"' : ''}>${(it.opts || []).map(o => `<option value="${o[0]}">${o[1]}</option>`).join('')}</select></label>`;
+      }).join('') + '</div>').join('');
+    this.el.devBody.querySelectorAll('[data-set]').forEach(inp => {
+      const key = inp.dataset.set;
+      const grab = () => this._sbLive.add(key);
+      const drop = () => this._sbLive.delete(key);
+      inp.addEventListener('pointerdown', grab);
+      inp.addEventListener('pointerup', drop);
+      inp.addEventListener('pointercancel', drop);
+      inp.addEventListener('blur', drop);
+    });
+  },
+
+  sandboxValue(name) {
+    const el = this.el.devBody.querySelector(`[data-sel="${name}"]`);
+    if (!el) return null;
+    const v = el.value;
+    return isNaN(+v) ? v : +v;
+  },
+
+  syncSandbox(snap, me, local, props) {
+    if (this.el.devBox.hidden) return;
+    const body = this.el.devBody;
+    const setOut = (k, v, fmt) => {
+      const out = body.querySelector(`[data-out="${k}"]`);
+      if (out) out.textContent = fmt ? fmt(v) : v;
+      const rng = body.querySelector(`[data-set="${k}"]`);
+      if (rng && !this._sbLive.has(k) && document.activeElement !== rng) rng.value = v;
+    };
+    setOut('world_speed', snap.world_speed == null ? 1 : snap.world_speed, v => (+v).toFixed(1) + '×');
+    setOut('gen_speed', snap.gen_speed == null ? 1 : snap.gen_speed, v => (+v).toFixed(1) + '×');
+    setOut('speed', me.speed_mul == null ? 1 : me.speed_mul, v => (+v).toFixed(2) + '×');
+    setOut('fog', local.fog, v => (+v).toFixed(3));
+    setOut('moon', local.moon, v => (+v).toFixed(1));
+
+    const fill = (name, opts, keep) => {
+      const sel = body.querySelector(`[data-sel="${name}"]`);
+      if (!sel) return;
+      const sig = opts.map(o => o.join(':')).join('|');
+      if (sel.dataset.sig === sig) return;
+      sel.dataset.sig = sig;
+      const cur = keep ? sel.value : null;
+      sel.innerHTML = opts.map(o => `<option value="${o[0]}">${this.esc(o[1])}</option>`).join('');
+      if (cur != null && opts.some(o => String(o[0]) === cur)) sel.value = cur;
+    };
+    fill('target', snap.people.map(p => [String(p.slot), p.nick + (p.me ? ' · вы' : '')]), true);
+    fill('spectate', [['', 'нет']].concat(snap.people.filter(p => !p.me).map(p => [String(p.slot), p.nick])), true);
+    fill('prop', props.map(k => [k, k]), true);
+
+    const on = { freeze: snap.frozen, noclip: me.noclip, god: me.god, reveal: me.reveal,
+      inf_charges: me.inf_charges, animtag: local.animtag, wire: local.wire, hitbox: local.hitbox };
+    body.querySelectorAll('[data-kind="toggle"]').forEach(b => b.classList.toggle('act', !!on[b.dataset.act]));
   },
 
   show(name) {
@@ -135,6 +252,7 @@ export const ui = {
       this.el.perksKiller.hidden = true;
       this.el.pings.innerHTML = '';
       this.el.devTab.hidden = true; this.el.devBox.hidden = true;
+      if (this.el.animTag) this.el.animTag.hidden = true;
       this.overlays({});
     }
   },
@@ -164,7 +282,7 @@ export const ui = {
   veilState(v) { this.el.setVeilVal.textContent = v.toFixed(1); },
   cue(on) { this.el.lockCue.hidden = !on; },
 
-  viewState(mode, isHost, killer) {
+  viewState(mode, allowed, killer) {
     if (this.el.viewTag) {
       const show = mode !== 'auto' || !killer;
       this.el.viewTag.hidden = !show;
@@ -172,7 +290,7 @@ export const ui = {
         : mode === 'third' ? 'ВИД ОТ 3-ГО ЛИЦА · V' : '';
     }
     this.el.devView.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('act', b.dataset.view === mode));
-    this.el.devView.hidden = !isHost;
+    this.el.devView.hidden = !allowed;
   },
 
   lobby(snap) {
@@ -215,22 +333,16 @@ export const ui = {
     this.prepSig = sig;
     const box = this.el.prepChoices;
     box.innerHTML = '';
-    if (killer) {
-      for (const [k, v] of Object.entries(snap.monsters)) {
-        const d = document.createElement('div');
-        d.className = 'choice' + (me.monster === k ? ' on' : '');
-        d.innerHTML = `<div class="ct">${svg(MON_ART[k])}${v.name}</div><div class="cd">${v.desc}</div>`;
-        d.onclick = () => onMonster(k);
-        box.appendChild(d);
-      }
-    } else {
-      for (const [k, v] of Object.entries(snap.items)) {
-        const d = document.createElement('div');
-        d.className = 'choice' + (me.item && me.item.id === k ? ' on' : '');
-        d.innerHTML = `<div class="ct">${svg(ITEM_ART[k])}${v.name}<span class="cn">${v.charges}</span></div><div class="cd">${v.desc}</div>`;
-        d.onclick = () => onItem(k);
-        box.appendChild(d);
-      }
+    const list = killer ? Object.entries(snap.monsters) : Object.entries(snap.items);
+    for (const [k, v] of list) {
+      const d = document.createElement('div');
+      const on = killer ? me.monster === k : (me.item && me.item.id === k);
+      d.className = 'choice' + (on ? ' on' : '');
+      d.innerHTML = killer
+        ? `<div class="ct">${svg(MON_ART[k])}${v.name}</div><div class="cd">${v.desc}</div>`
+        : `<div class="ct">${svg(ITEM_ART[k])}${v.name}<span class="cn">${v.charges}</span></div><div class="cd">${v.desc}</div>`;
+      d.onclick = () => killer ? onMonster(k) : onItem(k);
+      box.appendChild(d);
     }
   },
 
@@ -244,7 +356,7 @@ export const ui = {
       + '#' + (me.item ? me.item.id + Math.round(me.item.charges) : me.monster + Math.round(me.power ? me.power.traps : 0))
       + '#' + snap.gens.map(g => Math.round(g.pct) + (g.done ? 'c' : '') + (g.reg ? 'r' : '') + (g.crew ? 'b' : '')).join(',')
       + '#' + (snap.hexed ? 1 : 0) + (snap.host_slot === snap.my_slot ? 'H' : '') + me.team
-      + '#' + snap.stats.taken + '/' + snap.stats.survivors;
+      + '#' + snap.stats.taken + '/' + snap.stats.survivors + '#' + (snap.frozen ? 'F' : '');
     if (sig !== this.sig) {
       this.sig = sig;
       let sh = '';
@@ -281,9 +393,9 @@ export const ui = {
           ih += `<div class="bar"><i style="width:${pct}%"></i></div>`;
         }
       } else {
-        if (me.item.charges <= 0) ih += ' spent';
+        if (me.item.charges <= 0 && !me.inf_charges) ih += ' spent';
         ih += '">' + svg(ITEM_ART[me.item.id])
-          + `<div class="bar"><i style="width:${me.item.charges / me.item.max * 100}%"></i></div><span class="kk">Q</span>`;
+          + `<div class="bar"><i style="width:${me.inf_charges ? 100 : me.item.charges / me.item.max * 100}%"></i></div><span class="kk">Q</span>`;
       }
       ih += '</div>';
       this.el.itemSlot.innerHTML = ih;
@@ -297,11 +409,9 @@ export const ui = {
         ? `ГЕНЕРАТОРЫ ${snap.gens.filter(g => g.done).length}/${snap.need_gens}`
         : `ОСТАЛОСЬ ${Math.max(0, snap.need_gens - snap.gens.filter(g => g.done).length)}`;
       this.el.objHex.hidden = !snap.hexed;
-      const host = snap.host_slot === snap.my_slot;
-      this.el.devTab.hidden = !host;
-      if (!host) this.el.devBox.hidden = true;
     }
     let fx = '';
+    if (snap.frozen) fx += '<span class="sfx nc">МИР ЗАМОРОЖЕН</span>';
     if (me.blinded) fx += '<span class="sfx bl">ОСЛЕПЛЁН</span>';
     if (me.caught) fx += '<span class="sfx ca">КАПКАН</span>';
     if (me.stunned) fx += '<span class="sfx bl">ОГЛУШЁН</span>';
@@ -313,25 +423,38 @@ export const ui = {
     if (me.hp === 1 && me.mend > 0) fx += `<span class="sfx ti">ЛЕЧЕНИЕ ${Math.round(me.mend / 16 * 100)}%</span>`;
     if (me.noclip) fx += '<span class="sfx nc">NOCLIP</span>';
     if (me.god) fx += '<span class="sfx nc">GOD</span>';
+    if (me.inf_charges) fx += '<span class="sfx nc">∞</span>';
     if (me.speed_mul && me.speed_mul !== 1) fx += `<span class="sfx nc">${me.speed_mul.toFixed(2)}×</span>`;
     if (this.el.statusRow.dataset.sig !== fx) { this.el.statusRow.dataset.sig = fx; this.el.statusRow.innerHTML = fx; }
     this.el.objCollapse.hidden = snap.collapse_left <= 0;
     if (snap.collapse_left > 0) this.el.objCollapse.textContent = `ИСХОД ${Math.ceil(snap.collapse_left)}с`;
-    this.devPanel(snap, me, fps);
   },
 
-  devPanel(snap, me, fps) {
+  devRead(snap, me, fps, local) {
     if (this.el.devBox.hidden) return;
     const on = v => v ? '<b class="on">ВКЛ</b>' : '<span class="off">выкл</span>';
     const read = `фаза <b>${snap.phase}</b> · тик ${snap.tick} · v${snap.version} · ${fps} FPS<br>`
+      + `заморозка ${on(snap.frozen)} · мир <b>${(snap.world_speed || 1).toFixed(1)}×</b> · ремонт <b>${(snap.gen_speed || 1).toFixed(1)}×</b><br>`
       + `noclip ${on(me.noclip)} · god ${on(me.god)} · видеть всё ${on(me.reveal)}<br>`
-      + `скорость <b>${(me.speed_mul || 1).toFixed(2)}×</b> · xyz <b>${me.x ?? '—'}, ${me.z ?? '—'}</b><br>`
+      + `я <b>${(me.speed_mul || 1).toFixed(2)}×</b> · xyz <b>${me.x ?? '—'}, ${me.z ?? '—'}</b><br>`
       + `генераторы <b>${snap.gens.filter(g => g.done).length}/${snap.need_gens}</b> · ворота ${on(snap.powered)}<br>`
       + `паллеты ↑${snap.pallets.filter(p => p.state === 'up').length} ↓${snap.pallets.filter(p => p.state === 'down').length} ✕${snap.pallets.filter(p => p.state === 'gone').length}`
-      + ` · модели <b>${(snap.props || []).length}</b> · люк ${on(!!snap.hatch)}`;
+      + ` · модели <b>${(snap.props || []).length}</b><br>туман <b>${local.fog.toFixed(3)}</b> · луна <b>${local.moon.toFixed(1)}</b>`;
     if (this.el.devRead.dataset.sig !== read) { this.el.devRead.dataset.sig = read; this.el.devRead.innerHTML = read; }
-    const toggles = { noclip: me.noclip, god: me.god, reveal: me.reveal };
-    this.el.devBody.querySelectorAll('[data-kind="toggle"]').forEach(b => b.classList.toggle('act', !!toggles[b.dataset.dev]));
+  },
+
+  animTag(rows, show) {
+    const el = this.el.animTag;
+    if (!el) return;
+    el.hidden = !show;
+    if (!show) return;
+    let html = '<b>АНИМАЦИИ</b>';
+    for (const r of rows) {
+      html += `<div class="animRow${r.me ? ' me' : ''}${r.visible ? '' : ' off'}">
+        <span class="an">${this.esc(r.nick)}</span><span class="as">${this.esc(r.state)}</span>
+        <span class="ac">${this.esc(r.clip)}</span><span class="at">${r.time}</span></div>`;
+    }
+    el.innerHTML = html;
   },
 
   overlays(o) {
@@ -466,7 +589,7 @@ export const ui = {
   studio(rows, folders, aliases) {
     let h = `<p>Найдено своих моделей: <b style="color:var(--witch)">${rows.filter(r => r.custom).length}</b> из ${rows.length}.
       Остальное рисуют процедурные заглушки.</p>`;
-    h += '<table class="assetTable"><thead><tr><th>Сущность</th><th>Источник</th><th>Формат</th><th>Геометрия</th><th>Трансформ</th><th>Анимации</th></tr></thead><tbody>';
+    h += '<table class="assetTable"><thead><tr><th>Сущность</th><th>Источник</th><th>Формат</th><th>Геометрия</th><th>Правки</th><th>Анимации</th></tr></thead><tbody>';
     for (const r of rows) {
       const pill = r.error ? '<span class="pill err">ОШИБКА</span>'
         : r.custom ? '<span class="pill ok">СВОЯ</span>' : '<span class="pill fb">ЗАГЛУШКА</span>';
@@ -474,32 +597,28 @@ export const ui = {
       const have = new Set(r.states || []);
       const need = r.entity.startsWith('monster') || r.entity === 'survivor' ? ALL_STATES : ['idle', 'working', 'done', 'open'];
       const clips = need.map(s => `<span class="clipTag${have.has(s) ? ' have' : ''}">${s}</span>`).join('');
-      const extra = (r.animFiles || []).length
-        ? `<div style="font-size:10px;color:var(--dim);margin-top:3px">файлов анимаций: ${r.animFiles.length}${r.hasConfig ? ' · entity.json' : ''}</div>` : '';
+      const o = r.override || {};
+      const marks = [o.fp ? 'вид' : null, o.carry ? 'переноска' : null, o.hook ? 'крюк' : null,
+        o.lie ? 'лежит' : null, o.clips ? 'клипы' : null,
+        o.poses ? 'позы ' + Object.keys(o.poses).length : null].filter(Boolean);
+      const tr = marks.length ? `<span class="pill ok">${marks.join(' · ')}</span>` : '<span class="pill fb">по умолчанию</span>';
       const note = r.error ? `<div style="color:var(--blood3);font-size:11px">${this.esc(r.error)}</div>`
         : (!r.custom && r.reason ? `<div style="font-size:11px;color:var(--dim)">${this.esc(r.reason)}</div>` : '');
-      const o = r.override;
-      const tr = o
-        ? `<span class="pill ok">изменён</span><div style="font-size:10px;color:var(--ash);margin-top:3px;font-family:var(--mono)">Y ${o.yaw}° · X ${o.pitch}° · Z ${o.roll}°<br>${o.scale}× · ${o.ox}/${o.oy}/${o.oz}</div>`
-        : '<span class="pill fb">по умолчанию</span>';
       h += `<tr class="${r.custom ? 'custom' : ''}"><td><span class="ent">${this.esc(r.entity)}</span>${note}</td>`
         + `<td>${pill}<div style="font-size:11px;margin-top:3px">${this.esc(r.source || '')}</div></td>`
         + `<td>${r.format ? r.format.toUpperCase() : '—'}${r.mb ? `<div style="font-size:10px;color:var(--dim)">${r.mb} МБ</div>` : ''}</td>`
         + `<td>${geo2}</td><td>${tr}<button class="stEdit" data-edit="${this.esc(r.entity)}">править</button></td>`
-        + `<td><div class="clipList">${clips}</div>${extra}</td></tr>`;
+        + `<td><div class="clipList">${clips}</div></td></tr>`;
     }
-    h += '</tbody></table>';
-    h += '<h3>Ключевые слова для имён анимаций</h3><div class="clipList">';
+    h += '</tbody></table><h3>Ключевые слова для имён анимаций</h3><div class="clipList">';
     for (const st in (aliases || {})) h += `<span class="clipTag have">${st} ← ${(aliases[st] || []).join(', ')}</span>`;
     h += '</div>';
     this.el.paneStatus.innerHTML = h;
-
-    let f = folders.map(row =>
+    this.el.paneFolders.innerHTML = folders.map(row =>
       `<div class="folderRow"><div><code>${this.esc(row.path)}</code>`
-      + `<div style="font-size:11px;color:var(--dim);margin-top:4px">URL: ${this.esc(row.url)}${row.exists ? '' : ' · папки пока нет — создайте её'}</div></div>`
-      + `<div class="meta">${row.exists ? `${row.files} файлов · ${row.mb} МБ` : 'нет'}</div></div>`).join('');
-    f += '<p class="warn">Корневая папка <code>assets/</code> имеет приоритет над <code>game/static/game/assets/</code>. Трансформы пишутся в <code>assets/overrides.json</code> и требуют права «Модели».</p>';
-    this.el.paneFolders.innerHTML = f;
+      + `<div style="font-size:11px;color:var(--dim);margin-top:4px">URL: ${this.esc(row.url)}${row.exists ? '' : ' · папки пока нет'}</div></div>`
+      + `<div class="meta">${row.exists ? `${row.files} файлов · ${row.mb} МБ` : 'нет'}</div></div>`).join('')
+      + '<p class="warn">Корневая папка <code>assets/</code> имеет приоритет. Правки пишутся в <code>assets/overrides.json</code> и требуют права «Модели».</p>';
   },
 
   over(snap) {

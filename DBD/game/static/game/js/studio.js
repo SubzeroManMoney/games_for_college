@@ -1,9 +1,10 @@
 // game/static/game/js/studio.js
-// Браузер моделей: трансформ, просмотр анимаций без наложения, переназначение
-// клипов, поправки поз, вид от первого лица и точка переноски выжившего.
-// Ползунки строятся один раз; значение пишется прямо в нужный раздел overrides,
-// а во время перетаскивания элемент не пересинхронизируется —_drag не рвётся.
-import { assets, BLANK_OVERRIDE, BLANK_FP, BLANK_CARRY, BLANK_POSE, GAME_STATES, DEFAULT_HEIGHT } from './assets.js';
+// Ателье: трансформ тела, просмотр анимаций без наложения, переназначение
+// клипов, поправки поз, вид от первого лица и якоря тела (переноска/крюк/лежит).
+// Ползунки строятся один раз; во время перетаскивания значение не перезатирается.
+import {
+  assets, BLANK_POSE, BLANK_ANCHOR, AUTO_FP, GAME_STATES, DEFAULT_HEIGHT, anchorPlacement,
+} from './assets.js';
 
 const THREE = window.THREE;
 const $ = id => document.getElementById(id);
@@ -21,19 +22,20 @@ const TRANSFORM = [
 ];
 const FP = [
   ['x', 'Вправо', -2, 2, .01, 'м'],
-  ['y', 'Вверх', -4, 2, .01, 'м'],
-  ['z', 'Вперёд', -4, 1, .01, 'м'],
+  ['y', 'Вверх', -6, 2, .01, 'м'],
+  ['z', 'Вперёд', -2, 2, .01, 'м'],
   ['pitch', 'Наклон', -90, 90, 1, '°'],
-  ['yaw', 'Поворот', -90, 90, 1, '°'],
+  ['yaw', 'Поворот', -180, 180, 1, '°'],
   ['roll', 'Крен', -90, 90, 1, '°'],
   ['scale', 'Размер', .1, 3, .01, '×'],
   ['spread', 'Развод рук', 0, 2.5, .01, '×'],
   ['bob', 'Тряска хода', 0, 3, .05, '×'],
   ['sway', 'Инерция мыши', 0, 3, .05, '×'],
+  ['punch', 'Отдача удара', 0, 3, .05, '×'],
 ];
-const CARRY = [
+const ANCHOR = [
   ['ox', 'Вправо', -2.5, 2.5, .01, 'м'],
-  ['oy', 'Высота', -1, 4, .01, 'м'],
+  ['oy', 'Высота', -2, 4, .01, 'м'],
   ['oz', 'Вперёд', -2.5, 2.5, .01, 'м'],
   ['pitch', 'Наклон тела', -180, 180, 1, '°'],
   ['yaw', 'Разворот', -180, 180, 1, '°'],
@@ -48,28 +50,42 @@ const POSE = [
   ['roll', 'Крен', -180, 180, 1, '°'],
   ['scale', 'Размер', .3, 2, .01, '×'],
 ];
-const CARRY_PRESETS = {
-  'на плече': { ox: .34, oy: 1.62, oz: -.12, pitch: 84, yaw: 0, roll: 8 },
-  'перед собой': { ox: 0, oy: 1.15, oz: -.72, pitch: 12, yaw: 180, roll: 0 },
-  'под мышкой': { ox: .52, oy: 1.05, oz: -.18, pitch: 62, yaw: 0, roll: 22 },
-  'за спиной': { ox: 0, oy: 1.35, oz: .55, pitch: 70, yaw: 180, roll: 0 },
-  'в руках': { ox: 0, oy: .95, oz: -.85, pitch: 90, yaw: 0, roll: 0 },
+const ANCHOR_LABEL = { carry: 'Переноска', hook: 'На крюке', lie: 'Лежит' };
+const ANCHOR_PRESETS = {
+  carry: {
+    'на плече': { ox: .34, oy: 1.62, oz: -.12, pitch: 84, yaw: 0, roll: 8 },
+    'перед собой': { ox: 0, oy: 1.15, oz: -.72, pitch: 12, yaw: 180, roll: 0 },
+    'под мышкой': { ox: .52, oy: 1.05, oz: -.18, pitch: 62, yaw: 0, roll: 22 },
+    'за спиной': { ox: 0, oy: 1.35, oz: .55, pitch: 70, yaw: 180, roll: 0 },
+    'в руках': { ox: 0, oy: .95, oz: -.85, pitch: 90, yaw: 0, roll: 0 },
+  },
+  hook: {
+    'за грудину': { ox: 0, oy: -.05, oz: -.62, pitch: 6, yaw: 0, roll: 0 },
+    'за плечо': { ox: .22, oy: -.12, oz: -.6, pitch: 10, yaw: 12, roll: 9 },
+    'выше': { ox: 0, oy: .3, oz: -.62, pitch: 4, yaw: 0, roll: 0 },
+    'боком': { ox: 0, oy: -.05, oz: -.6, pitch: 8, yaw: 90, roll: 6 },
+  },
+  lie: {
+    'на боку': { ox: 0, oy: 0, oz: 0, pitch: 0, yaw: 0, roll: 0 },
+    'на спине': { ox: 0, oy: -.06, oz: 0, pitch: 0, yaw: 0, roll: -84 },
+    'ползёт': { ox: 0, oy: -.12, oz: .2, pitch: -14, yaw: 0, roll: 4 },
+  },
 };
 const FP_PRESETS = {
-  'обычный': { x: 0, y: -.55, z: -.9, pitch: 0, yaw: 0, roll: 0, scale: 1, spread: 1, bob: 1, sway: 1 },
-  'ниже': { x: 0, y: -.85, z: -.8, pitch: 8, yaw: 0, roll: 0, scale: 1, spread: 1.1, bob: 1.2, sway: 1 },
-  'шире': { x: 0, y: -.6, z: -1.05, pitch: 0, yaw: 0, roll: 0, scale: 1.1, spread: 1.6, bob: .8, sway: 1.2 },
-  'модель целиком': { x: 0, y: -1.62, z: -.34, pitch: 0, yaw: 180, roll: 0, scale: 1, spread: 1, bob: 1, sway: 1 },
+  'авто': null,
+  'руки ниже': { y: -2.35, z: .3, pitch: 6, spread: 1.15 },
+  'руки шире': { y: -2.1, z: .1, spread: 1.7, scale: 1.05 },
+  'ближе': { y: -2.0, z: .45, scale: 1.1, bob: 1.3 },
 };
-const TRANSFORM_KEYS = TRANSFORM.map(f => f[0]);
+const FP_STATES = ['idle', 'walk', 'run', 'attack', 'power'];
 
 export const studio = {
   el: {}, entity: null, renderer: null, scene: null, camera: null,
-  inst: null, dummy: null, vm: null, vmInst: null,
+  inst: null, dummy: null, hookProp: null, vm: null, vmInst: null,
   raf: 0, running: false, orbit: { yaw: .7, pitch: .3, dist: 6 }, drag: null,
   wire: false, spin: true, grid: true, locked: true, sub: 'transform',
   animState: 'idle', animSpeed: 1, animLoop: true, animPaused: false, scrubbing: false,
-  fpPreview: false, carryPreview: true, animFilter: '',
+  fpPreview: false, fpState: 'walk', anchorKind: 'carry', anchorPreview: true, animFilter: '',
   onChange: null, onToast: null, _notifyAt: 0, _live: new Set(), _tmp: new THREE.Vector3(),
 
   init() {
@@ -78,12 +94,14 @@ export const studio = {
       'stWire', 'stSpin', 'stGrid', 'stHeight', 'stPreset', 'stLock', 'stLockText',
       'stAnims', 'stAnimFilter', 'stAnimPlay', 'stAnimLoop', 'stAnimSpeed', 'stAnimSpeedVal',
       'stAnimTime', 'stAnimLabel', 'stAnimBack', 'stMap', 'stPose', 'stPoseState',
-      'stFp', 'stFpPreview', 'stFpPresets', 'stCarry', 'stCarryPreview', 'stCarryPresets',
-      'stSubTabs', 'stSubTransform', 'stSubAnim', 'stSubFp', 'stSubCarry', 'stAnimSrc'];
+      'stFp', 'stFpPreview', 'stFpPresets', 'stFpState', 'stFpAuto',
+      'stAnchorKind', 'stAnchor', 'stAnchorPreview', 'stAnchorPresets', 'stAnchorNote',
+      'stSubTabs', 'stSubTransform', 'stSubAnim', 'stSubFp', 'stSubAnchor', 'stAnimSrc'];
     for (const id of ids) this.el[id] = $(id);
+
     this.el.stFilter.oninput = () => this.paintModels();
     this.el.stModel.onchange = () => this.select(this.el.stModel.value);
-    this.el.stReset.onclick = () => this.write({ base: BLANK_OVERRIDE() });
+    this.el.stReset.onclick = () => this.write({ base: { yaw: 0, pitch: 0, roll: 0, scale: 1, ox: 0, oy: 0, oz: 0, ground: true, shadow: true, tint: '' } });
     this.el.stRandom.onclick = () => this.randomize();
     this.el.stExport.onclick = () => this.exportJson();
     this.el.stSave.onclick = () => this.save();
@@ -120,10 +138,12 @@ export const studio = {
       if (this.inst) this.inst.setSpeed(this.animSpeed);
     };
     const scrub = this.el.stAnimTime;
-    scrub.addEventListener('pointerdown', () => { this.scrubbing = true; });
-    scrub.addEventListener('pointerup', () => { this.scrubbing = false; });
-    scrub.addEventListener('pointercancel', () => { this.scrubbing = false; });
-    scrub.addEventListener('blur', () => { this.scrubbing = false; });
+    const on = () => { this.scrubbing = true; };
+    const off = () => { this.scrubbing = false; };
+    scrub.addEventListener('pointerdown', on);
+    scrub.addEventListener('pointerup', off);
+    scrub.addEventListener('pointercancel', off);
+    scrub.addEventListener('blur', off);
     scrub.oninput = () => {
       if (!this.inst) return;
       this.inst.seek(parseFloat(scrub.value));
@@ -132,37 +152,46 @@ export const studio = {
       this.el.stAnimPlay.textContent = 'играть';
       this.chip(this.el.stAnimPlay, false);
     };
+
     this.el.stFpPreview.onclick = () => {
       this.fpPreview = !this.fpPreview;
       this.chip(this.el.stFpPreview, this.fpPreview);
       this.updateViewmodel();
-      this.updateDummy();
+      this.updateAnchorScene();
       if (this.inst) this.inst.root.visible = !this.fpPreview;
     };
-    this.el.stCarryPreview.onclick = () => {
-      this.carryPreview = !this.carryPreview;
-      this.chip(this.el.stCarryPreview, this.carryPreview);
-      this.updateDummy();
+    this.el.stFpState.innerHTML = FP_STATES.map(s => `<option value="${s}">${s}</option>`).join('');
+    this.el.stFpState.value = this.fpState;
+    this.el.stFpState.onchange = () => {
+      this.fpState = this.el.stFpState.value;
+      if (this.vmInst) { this.vmInst.solo(this.fpState); this.vmInst.setLoop(true); }
     };
+    this.el.stFpAuto.onclick = () => this.write({ fp: AUTO_FP(assets.height(this.entity)) });
     this.el.stFpPresets.innerHTML = Object.keys(FP_PRESETS).map(k => `<button data-fpp="${k}">${k}</button>`).join('');
     this.el.stFpPresets.querySelectorAll('[data-fpp]').forEach(b => b.onclick = () => {
       if (this.locked) return;
-      this.write({ fp: Object.assign(BLANK_FP(), FP_PRESETS[b.dataset.fpp]) });
-    });
-    this.el.stCarryPresets.innerHTML = Object.keys(CARRY_PRESETS).map(k => `<button data-cp="${k}">${k}</button>`).join('');
-    this.el.stCarryPresets.querySelectorAll('[data-cp]').forEach(b => b.onclick = () => {
-      if (this.locked) return;
-      this.write({ carry: Object.assign(BLANK_CARRY(), CARRY_PRESETS[b.dataset.cp]) });
+      const p = FP_PRESETS[b.dataset.fpp];
+      const auto = AUTO_FP(assets.height(this.entity));
+      this.write({ fp: p ? Object.assign({}, auto, p) : auto });
     });
 
-    this.rows(this.el.stControls, TRANSFORM, 'base', () => this.current(),
-      o => this.write({ base: o }, true));
-    this.rows(this.el.stFp, FP, 'fp', () => this.current().fp,
-      o => this.write({ fp: o }, true));
-    this.rows(this.el.stCarry, CARRY, 'carry', () => this.current().carry,
-      o => this.write({ carry: o }, true));
-    this.rows(this.el.stPose, POSE, 'pose', () => this.poseObj(),
-      o => this.write({ pose: { state: this.animState, values: o } }, true));
+    this.el.stAnchorKind.onchange = () => {
+      this.anchorKind = this.el.stAnchorKind.value;
+      this.paintAnchorPresets();
+      this.syncRows(this.el.stAnchor, ANCHOR, 'anchor', () => this.anchorObj());
+      this.updateAnchorScene();
+      this.paintInfo();
+    };
+    this.el.stAnchorPreview.onclick = () => {
+      this.anchorPreview = !this.anchorPreview;
+      this.chip(this.el.stAnchorPreview, this.anchorPreview);
+      this.updateAnchorScene();
+    };
+
+    this.rows(this.el.stControls, TRANSFORM, 'base', () => this.current(), o => this.write({ base: o }, true));
+    this.rows(this.el.stFp, FP, 'fp', () => assets.fp(this.entity), o => this.write({ fp: o }, true));
+    this.rows(this.el.stAnchor, ANCHOR, 'anchor', () => this.anchorObj(), o => this.write({ anchor: { kind: this.anchorKind, values: o } }, true));
+    this.rows(this.el.stPose, POSE, 'pose', () => this.poseObj(), o => this.write({ pose: { state: this.animState, values: o } }, true));
 
     const cv = this.el.stCanvas;
     cv.addEventListener('contextmenu', e => e.preventDefault());
@@ -194,7 +223,6 @@ export const studio = {
 
   chip(el, on) { if (!el) return; el.dataset.on = String(!!on); el.textContent = on ? 'вкл' : 'выкл'; },
 
-  /** Одна группа ползунков: DOM строится один раз, дальше только синхронизация. */
   rows(host, fields, group, read, write) {
     const sig = fields.map(f => f[0]).join(',');
     if (host.dataset.sig !== sig) {
@@ -259,24 +287,29 @@ export const studio = {
     }
   },
 
-  poseObj() {
-    const o = this.current();
-    return Object.assign(BLANK_POSE(), o.poses[this.animState] || {});
+  current() { return this.entity ? assets.override(this.entity) : { yaw: 0, pitch: 0, roll: 0, scale: 1, ox: 0, oy: 0, oz: 0, ground: true, shadow: true, tint: '' }; },
+  poseObj() { return Object.assign(BLANK_POSE(), (this.current().poses || {})[this.animState] || {}); },
+  anchorObj() { return this.entity ? assets.anchor(this.entity, this.anchorKind) : BLANK_ANCHOR(this.anchorKind); },
+  anchorsFor(entity) {
+    if (!entity) return [];
+    if (entity.startsWith('monster_')) return ['carry'];
+    if (entity === 'survivor') return ['hook', 'lie'];
+    return [];
   },
 
   setSub(sub) {
     this.sub = sub;
     this.el.stSubTabs.querySelectorAll('[data-sub]').forEach(b => b.classList.toggle('on', b.dataset.sub === sub));
-    for (const [k, id] of [['transform', 'stSubTransform'], ['anim', 'stSubAnim'], ['fp', 'stSubFp'], ['carry', 'stSubCarry']]) {
+    for (const [k, id] of [['transform', 'stSubTransform'], ['anim', 'stSubAnim'], ['fp', 'stSubFp'], ['anchor', 'stSubAnchor']]) {
       this.el[id].hidden = k !== sub;
     }
     if (sub !== 'fp' && this.fpPreview) {
       this.fpPreview = false;
       this.chip(this.el.stFpPreview, false);
       this.updateViewmodel();
-      this.updateDummy();
       if (this.inst) this.inst.root.visible = true;
     }
+    this.updateAnchorScene();
     this.syncAll();
     setTimeout(() => this.resize(), 20);
   },
@@ -285,17 +318,15 @@ export const studio = {
     this.locked = !!v;
     this.el.stLock.hidden = !this.locked;
     this.el.stLockText.textContent = this.locked
-      ? 'Правка закрыта. Войдите в админку (Ctrl+Shift+A) с правом «Модели». Просмотр анимаций доступен.'
+      ? 'Правка закрыта. Войдите в панель (Ctrl+Alt+M или F9) с правом «Модели». Просмотр анимаций доступен.'
       : '';
     [this.el.stGround, this.el.stShadow, this.el.stTint, this.el.stReset, this.el.stRandom,
-      this.el.stPreset, this.el.stSave, this.el.stSaveAll].forEach(b => { if (b) b.disabled = this.locked; });
+      this.el.stPreset, this.el.stSave, this.el.stSaveAll, this.el.stFpAuto].forEach(b => { if (b) b.disabled = this.locked; });
     this.el.stFpPresets.querySelectorAll('button').forEach(b => { b.disabled = this.locked; });
-    this.el.stCarryPresets.querySelectorAll('button').forEach(b => { b.disabled = this.locked; });
+    this.el.stAnchorPresets.querySelectorAll('button').forEach(b => { b.disabled = this.locked; });
     this.el.stMap.querySelectorAll('select').forEach(s => { s.disabled = this.locked; });
     this.syncAll();
   },
-
-  current() { return this.entity ? assets.override(this.entity) : BLANK_OVERRIDE(); },
 
   async open() {
     try { if (!assets.manifest) await assets.fetchManifest(); } catch (e) { /* встроенные есть */ }
@@ -337,6 +368,7 @@ export const studio = {
         assets.applyPose(this.inst.root, this.entity, this.animState);
       }
       if (this.dummy && this.dummy.update) this.dummy.update(dt);
+      if (this.vmInst) { this.vmInst.play(this.fpState); this.vmInst.update(dt); }
       this.tickAnim();
       this.renderer.render(this.scene, this.camera);
     };
@@ -380,6 +412,7 @@ export const studio = {
       new THREE.MeshBasicMaterial({ color: 0xd99a3c, transparent: true, opacity: .55, side: THREE.DoubleSide }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = .008; this.scene.add(ring);
     this.vm = new THREE.Group();
+    this.vm.visible = false;
     this.camera.add(this.vm);
   },
 
@@ -398,7 +431,7 @@ export const studio = {
     const height = this.inst ? (this.inst.root.userData.height || 1.8) : 1.8;
     if (this.fpPreview) {
       this.camera.position.set(0, height * .92, 0);
-      this.camera.rotation.set(0, Math.PI, 0, 'YXZ');
+      this.camera.rotation.set(0, 0, 0, 'YXZ');
       return;
     }
     const o = this.orbit;
@@ -407,6 +440,7 @@ export const studio = {
       t.x + Math.sin(o.yaw) * Math.cos(o.pitch) * o.dist,
       t.y + Math.sin(o.pitch) * o.dist + .4,
       t.z + Math.cos(o.yaw) * Math.cos(o.pitch) * o.dist);
+    this.camera.up.set(0, 1, 0);
     this.camera.lookAt(t);
   },
 
@@ -423,6 +457,19 @@ export const studio = {
       this.el.stInfo.innerHTML = '<div class="stLoad">Загружаю модель…</div>';
       try { await assets.loadEntity(entity); } catch (e) { /* заглушка */ }
     }
+    const kinds = this.anchorsFor(entity);
+    this.el.stAnchorKind.innerHTML = kinds.length
+      ? kinds.map(k => `<option value="${k}">${ANCHOR_LABEL[k]}</option>`).join('')
+      : '<option value="">нет якорей</option>';
+    this.anchorKind = kinds.includes(this.anchorKind) ? this.anchorKind : (kinds[0] || 'carry');
+    this.el.stAnchorKind.value = this.anchorKind;
+    this.el.stAnchorKind.disabled = !kinds.length || this.locked;
+    this.el.stAnchorNote.textContent = kinds.length
+      ? (this.anchorKind === 'carry'
+        ? 'Где монстр держит выжившего. Манекен в превью — тот же расчёт, что в игре.'
+        : 'Где тело выжившего относительно крюка / земли.')
+      : 'У этой сущности нет якорей тела — они есть у монстров и странника.';
+    this.paintAnchorPresets();
     if (!this.animState) this.animState = 'idle';
     this.rebuild();
     this.syncAll();
@@ -431,7 +478,7 @@ export const studio = {
   },
 
   rebuild() {
-    const dispose = (obj) => {
+    const dispose = obj => {
       if (!obj) return;
       this.scene.remove(obj);
       obj.traverse(n => {
@@ -439,7 +486,7 @@ export const studio = {
       });
     };
     if (this.inst) { dispose(this.inst.root); this.inst = null; }
-    this.inst = assets.spawn(this.entity, { state: this.animState, slot: 0 });
+    this.inst = assets.spawn(this.entity, { state: this.animState, slot: 0, noCull: true });
     this.scene.add(this.inst.root);
     this.inst.setAutoIdle(false);
     this.inst.setLoop(this.animLoop);
@@ -451,12 +498,12 @@ export const studio = {
     this.paintAnims();
     this.paintMap();
     this.paintInfo();
-    this.updateDummy();
     this.updateViewmodel();
+    this.updateAnchorScene();
   },
 
   applyMaterials() {
-    const set = (root) => {
+    const set = root => {
       if (!root) return;
       root.traverse(n => {
         if (!n.isMesh || !n.material) return;
@@ -465,44 +512,18 @@ export const studio = {
     };
     set(this.inst && this.inst.root);
     set(this.dummy && this.dummy.root);
+    set(this.hookProp && this.hookProp.root);
     set(this.vmInst && this.vmInst.root);
-  },
-
-  updateDummy() {
-    if (this.dummy) { this.scene.remove(this.dummy.root); this.dummy = null; }
-    const isMonster = this.entity && this.entity.startsWith('monster_');
-    if (!this.carryPreview || !isMonster || this.fpPreview) return;
-    this.dummy = assets.spawn('survivor', { slot: 1, state: 'carried' });
-    this.dummy.setAutoIdle(false);
-    this.dummy.setLoop(true);
-    this.dummy.solo('carried');
-    this.scene.add(this.dummy.root);
-    this.applyMaterials();
-    this.placeDummy();
-  },
-
-  placeDummy() {
-    if (!this.dummy || !this.inst) return;
-    const c = this.current().carry;
-    const base = this.inst.root;
-    const yaw = base.rotation.y;
-    const s = Math.sin(yaw), co = Math.cos(yaw);
-    const r = this.dummy.root;
-    r.position.set(
-      base.position.x + c.ox * co + c.oz * s,
-      base.position.y + c.oy,
-      base.position.z - c.ox * s + c.oz * co);
-    r.rotation.set(c.pitch * Math.PI / 180, yaw + c.yaw * Math.PI / 180, c.roll * Math.PI / 180, 'YXZ');
   },
 
   updateViewmodel() {
     if (this.vmInst) { this.vm.remove(this.vmInst.root); this.vmInst = null; }
     if (!this.fpPreview || !this.entity) { this.vm.visible = false; return; }
     this.vm.visible = true;
-    this.vmInst = assets.spawn(this.entity, { state: 'idle', slot: 0 });
+    this.vmInst = assets.spawn(this.entity, { state: this.fpState, slot: 0, noCull: true });
     this.vmInst.setAutoIdle(false);
     this.vmInst.setLoop(true);
-    this.vmInst.solo('idle');
+    this.vmInst.solo(this.fpState);
     this.vm.add(this.vmInst.root);
     this.applyMaterials();
     this.placeViewmodel();
@@ -510,26 +531,72 @@ export const studio = {
 
   placeViewmodel() {
     if (!this.vmInst) return;
-    const f = this.current().fp;
+    const f = assets.fp(this.entity);
     this.vm.position.set(f.x, f.y, f.z);
     this.vm.rotation.set(f.pitch * Math.PI / 180, f.yaw * Math.PI / 180, f.roll * Math.PI / 180, 'YXZ');
     this.vm.scale.setScalar(f.scale);
+  },
+
+  updateAnchorScene() {
+    if (this.dummy) { this.scene.remove(this.dummy.root); this.dummy = null; }
+    if (this.hookProp) { this.scene.remove(this.hookProp.root); this.hookProp = null; }
+    if (!this.inst) return;
+    const kinds = this.anchorsFor(this.entity);
+    const active = this.sub === 'anchor' && this.anchorPreview && kinds.length && !this.fpPreview;
+    this.inst.root.visible = !this.fpPreview;
+    if (!active) {
+      this.inst.root.position.set(0, 0, 0);
+      this.inst.root.rotation.set(0, 0, 0, 'YXZ');
+      return;
+    }
+    const a = this.anchorObj();
+    if (this.anchorKind === 'carry') {
+      // Эмулируем игровой yaw=0: враппер монстра повёрнут на π, как в игре.
+      this.inst.root.rotation.set(0, Math.PI, 0, 'YXZ');
+      this.inst.root.position.set(0, 0, 0);
+      this.dummy = assets.spawn('survivor', { slot: 1, state: 'carried', noCull: true });
+      this.dummy.setAutoIdle(false);
+      this.dummy.setLoop(true);
+      this.dummy.solo('carried');
+      this.scene.add(this.dummy.root);
+      const p = anchorPlacement('carry', 0, a);
+      this.dummy.root.position.set(p.x, p.y, p.z);
+      this.dummy.root.rotation.set(p.rx, p.ry, p.rz, 'YXZ');
+    } else {
+      const p = anchorPlacement(this.anchorKind, 0, a);
+      this.inst.root.position.set(p.x, p.y, p.z);
+      this.inst.root.rotation.set(p.rx, p.ry, p.rz, 'YXZ');
+      if (this.anchorKind === 'hook') {
+        this.hookProp = assets.spawn('hook', { noCull: true });
+        this.scene.add(this.hookProp.root);
+      }
+    }
+    this.applyMaterials();
+  },
+
+  paintAnchorPresets() {
+    const set = ANCHOR_PRESETS[this.anchorKind] || {};
+    this.el.stAnchorPresets.innerHTML = Object.keys(set).map(k => `<button data-ap="${esc(k)}">${esc(k)}</button>`).join('')
+      || '<div class="admEmpty">Нет заготовок</div>';
+    this.el.stAnchorPresets.querySelectorAll('[data-ap]').forEach(b => b.onclick = () => {
+      if (this.locked) return;
+      this.write({ anchor: { kind: this.anchorKind, values: Object.assign(BLANK_ANCHOR(this.anchorKind), set[b.dataset.ap]) } });
+    });
   },
 
   paintAnims() {
     const states = (this.inst && this.inst.states) || [];
     const list = states.filter(s => !this.animFilter || s.includes(this.animFilter)
       || (this.inst.source(s) || '').toLowerCase().includes(this.animFilter));
-    if (!states.length) {
+    const dis = !states.length;
+    [this.el.stAnimTime, this.el.stAnimPlay, this.el.stAnimLoop, this.el.stAnimBack, this.el.stAnimSpeed]
+      .forEach(e => { if (e) e.disabled = dis; });
+    if (dis) {
       this.el.stAnims.innerHTML = '<div class="admEmpty">У модели нет клипов — она статична.</div>';
       this.el.stAnimLabel.textContent = '—';
       this.el.stAnimSrc.textContent = '';
-      [this.el.stAnimTime, this.el.stAnimPlay, this.el.stAnimLoop, this.el.stAnimBack, this.el.stAnimSpeed]
-        .forEach(e => { if (e) e.disabled = true; });
       return;
     }
-    [this.el.stAnimTime, this.el.stAnimPlay, this.el.stAnimLoop, this.el.stAnimBack, this.el.stAnimSpeed]
-      .forEach(e => { if (e) e.disabled = false; });
     if (!states.includes(this.animState)) this.animState = states[0];
     this.el.stAnims.innerHTML = list.map(s =>
       `<button data-anim="${esc(s)}" class="${s === this.animState ? 'on' : ''}">
@@ -560,14 +627,14 @@ export const studio = {
   paintMap() {
     const names = assets.clipNames(this.entity);
     const o = this.current();
-    const states = GAME_STATES.filter(s => this.entity && this.entity.startsWith('monster_')
-      ? true : !['attack', 'lunge', 'power', 'carry'].includes(s));
+    const monster = this.entity && this.entity.startsWith('monster_');
+    const states = GAME_STATES.filter(s => monster ? true : !['attack', 'lunge', 'power', 'carry'].includes(s));
     if (!names.length) {
       this.el.stMap.innerHTML = '<div class="admEmpty">Нет клипов для переназначения.</div>';
       return;
     }
     this.el.stMap.innerHTML = states.map(s => {
-      const cur = o.clips[s] || '';
+      const cur = (o.clips || {})[s] || '';
       const auto = this.inst && this.inst.has(s) ? this.inst.source(s) : '';
       return `<label class="stMapRow"><span>${s}</span>
         <select data-map="${s}"${this.locked ? ' disabled' : ''}>
@@ -596,8 +663,8 @@ export const studio = {
 
   syncAll() {
     this.syncRows(this.el.stControls, TRANSFORM, 'base', () => this.current());
-    this.syncRows(this.el.stFp, FP, 'fp', () => this.current().fp);
-    this.syncRows(this.el.stCarry, CARRY, 'carry', () => this.current().carry);
+    this.syncRows(this.el.stFp, FP, 'fp', () => assets.fp(this.entity));
+    this.syncRows(this.el.stAnchor, ANCHOR, 'anchor', () => this.anchorObj());
     this.syncRows(this.el.stPose, POSE, 'pose', () => this.poseObj());
     const o = this.current();
     this.chip(this.el.stGround, o.ground);
@@ -606,31 +673,24 @@ export const studio = {
     this.chip(this.el.stSpin, this.spin);
     this.chip(this.el.stGrid, this.grid);
     this.chip(this.el.stFpPreview, this.fpPreview);
-    this.chip(this.el.stCarryPreview, this.carryPreview);
+    this.chip(this.el.stAnchorPreview, this.anchorPreview);
     if (document.activeElement !== this.el.stTint) this.el.stTint.value = o.tint || '#ffffff';
     this.el.stPoseState.textContent = this.animState;
   },
 
-  /** Единая точка записи: патч merging в нужный раздел overrides. */
   write(patch, quiet) {
     if (!this.entity || this.locked) return;
-    const o = this.current();
-    if (patch.base) {
-      for (const k of TRANSFORM_KEYS) if (patch.base[k] !== undefined) o[k] = patch.base[k];
-      if (patch.base.ground !== undefined) o.ground = patch.base.ground;
-      if (patch.base.shadow !== undefined) o.shadow = patch.base.shadow;
-      if (patch.base.tint !== undefined) o.tint = patch.base.tint;
-    }
-    if (patch.fp) o.fp = Object.assign(BLANK_FP(), patch.fp);
-    if (patch.carry) o.carry = Object.assign(BLANK_CARRY(), patch.carry);
+    const o = assets.override(this.entity);
+    if (patch.base) Object.assign(o, patch.base);
+    if (patch.fp) o.fp = Object.assign({}, patch.fp);
     if (patch.clips) o.clips = Object.assign({}, patch.clips);
     if (patch.pose) {
       const p = Object.assign(BLANK_POSE(), patch.pose.values);
       const blank = BLANK_POSE();
-      const isBlank = Object.keys(blank).every(k => Math.abs(p[k] - blank[k]) < 1e-6);
-      if (isBlank) delete o.poses[patch.pose.state];
+      if (Object.keys(blank).every(k => Math.abs(p[k] - blank[k]) < 1e-6)) delete o.poses[patch.pose.state];
       else o.poses[patch.pose.state] = p;
     }
+    if (patch.anchor) o[patch.anchor.kind] = Object.assign({}, patch.anchor.values);
     assets.setOverride(this.entity, o);
     if (this.inst) {
       assets.retransform(this.inst.root, this.entity);
@@ -638,8 +698,8 @@ export const studio = {
       assets.applyPose(this.inst.root, this.entity, this.animState);
       this.applyMaterials();
     }
-    this.placeDummy();
     this.placeViewmodel();
+    this.updateAnchorScene();
     this.syncAll();
     this.paintInfo();
     const now = performance.now();
@@ -651,8 +711,7 @@ export const studio = {
 
   toggle(key) {
     if (this.locked) return;
-    const o = this.current();
-    this.write({ base: { [key]: !o[key] } });
+    this.write({ base: { [key]: !this.current()[key] } });
   },
 
   randomize() {
@@ -679,24 +738,27 @@ export const studio = {
     const u = this.inst.root.userData;
     const r = assets.report().find(x => x.entity === this.entity) || {};
     const d = u.dims || { w: 0, h: 0, d: 0 };
-    const o = this.current();
+    const raw = assets.raw(this.entity);
     this.el.stInfo.innerHTML =
       `<div><span>Источник</span><b>${r.custom ? 'своя' : 'заглушка'}</b></div>`
       + `<div><span>Формат</span><b>${r.format ? r.format.toUpperCase() : '—'}</b></div>`
       + `<div><span>Габарит</span><b>${d.w}×${d.h}×${d.d}</b></div>`
       + `<div><span>База</span><b>${DEFAULT_HEIGHT[this.entity] || 1.8} м</b></div>`
       + `<div><span>Клипов</span><b>${(this.inst.states || []).length}</b></div>`
-      + `<div><span>Поз правлено</span><b>${Object.keys(o.poses).length}</b></div>`
+      + `<div><span>Поз</span><b>${Object.keys(raw.poses || {}).length}</b></div>`
+      + `<div><span>Якоря</span><b>${['carry', 'hook', 'lie'].filter(k => raw[k]).join(', ') || '—'}</b></div>`
+      + `<div><span>Вид от 1-го</span><b>${raw.fp ? 'правлен' : 'авто'}</b></div>`
       + (assets.overrides[this.entity] ? '<div class="wide ok">Есть браузерные правки</div>' : '');
   },
 
   exportJson() {
-    const o = this.current();
+    const o = assets.override(this.entity);
     const payload = {
       height: DEFAULT_HEIGHT[this.entity] || 1.8,
       yaw: o.yaw, offset: [o.ox, o.oy, o.oz], ground: o.ground, castShadow: o.shadow,
       clips: o.clips,
-      _browser: { pitch: o.pitch, roll: o.roll, scale: o.scale, tint: o.tint, poses: o.poses, fp: o.fp, carry: o.carry },
+      _browser: { pitch: o.pitch, roll: o.roll, scale: o.scale, tint: o.tint,
+        poses: o.poses, fp: assets.fp(this.entity), carry: o.carry, hook: o.hook, lie: o.lie },
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
@@ -709,7 +771,7 @@ export const studio = {
 
   async save() {
     try {
-      await assets.pushOverride(this.entity, this.current());
+      await assets.pushOverride(this.entity, assets.raw(this.entity));
       this.paintModels(); this.paintInfo();
       if (this.onToast) this.onToast('Сохранено на сервере', 'good');
       if (this.onChange) this.onChange(this.entity);

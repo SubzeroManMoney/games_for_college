@@ -133,12 +133,10 @@
 
 <button id="devTab" hidden>ПЕСОЧНИЦА</button>
 <div id="devBox" hidden>
-  <div class="devHead"><h4>ПЕСОЧНИЦА ХОСТА</h4><button id="devClose" class="devX">×</button></div>
+  <div class="devHead"><h4>ПЕСОЧНИЦА ОПЕРАТОРА</h4><button id="devClose" class="devX">×</button></div>
   <div id="devRead"></div>
-  <span class="devLabel">КАМЕРА</span>
+  <span class="devLabel">КАМЕРА · V / C</span>
   <div id="devView" class="devBtns"></div>
-  <span class="devLabel">ОТЛАДКА</span>
-  <div id="devUi" class="devBtns"><button data-devui="animtag">названия анимаций · N</button></div>
   <div id="devBody"></div>
 </div>
 
@@ -294,6 +292,7 @@
           <div class="stVpHud">ЛКМ — вращать сцену · колесо — приблизить</div>
           <div id="stLock" class="stLock"><b>ЗАМОК</b><span id="stLockText"></span></div>
         </div>
+
         <aside class="stRail">
           <span class="edGroupLabel">МОДЕЛЬ</span>
           <input id="stFilter" class="edFilter" placeholder="поиск модели…" autocomplete="off">
@@ -307,20 +306,23 @@
             <button data-sub="transform" class="on">Тело</button>
             <button data-sub="anim">Анимации</button>
             <button data-sub="fp">От 1-го лица</button>
-            <button data-sub="carry">Переноска</button>
+            <button data-sub="anchor">Якоря</button>
           </nav>
 
           <div id="stSubTransform">
             <span class="edGroupLabel">ТРАНСФОРМ · ЖИВОЙ</span>
             <div id="stControls"></div>
+
             <span class="edGroupLabel">ПОСАДКА И СВЕТ</span>
             <label class="setRow tight"><span>На землю</span><button id="stGround" class="chip" data-on="true">вкл</button></label>
             <label class="setRow tight"><span>Тени</span><button id="stShadow" class="chip" data-on="true">вкл</button></label>
             <label class="setRow tight"><span>Оттенок</span><input id="stTint" type="color" value="#ffffff"></label>
+
             <span class="edGroupLabel">ПРЕВЬЮ</span>
             <label class="setRow tight"><span>Каркас</span><button id="stWire" class="chip" data-on="false">выкл</button></label>
             <label class="setRow tight"><span>Вращение</span><button id="stSpin" class="chip" data-on="true">вкл</button></label>
             <label class="setRow tight"><span>Сетка</span><button id="stGrid" class="chip" data-on="true">вкл</button></label>
+
             <span class="edGroupLabel">ДЕЙСТВИЯ</span>
             <div class="stBtnRow">
               <button id="stReset" class="chip">сброс</button>
@@ -329,6 +331,7 @@
             <div class="stBtnRow"><button id="stExport" class="chip">скачать JSON</button></div>
             <button id="stSave" class="seal">СОХРАНИТЬ НА СЕРВЕРЕ</button>
             <button id="stSaveAll" class="seal ghost">СОХРАНИТЬ ВСЕ</button>
+
             <span class="edGroupLabel">СВЕДЕНИЯ</span>
             <div id="stInfo" class="stInfo"></div>
           </div>
@@ -365,20 +368,23 @@
 
           <div id="stSubFp" hidden>
             <span class="edGroupLabel">ВИД ОТ ПЕРВОГО ЛИЦА</span>
-            <p class="stHint">Виден только этому монстру и только от первого лица.</p>
+            <p class="stHint">Виден только этому монстру и только от первого лица. Руки живут той же анимацией, что и тело.</p>
             <div id="stFp"></div>
             <label class="setRow tight"><span>Превью из глаз</span><button id="stFpPreview" class="chip" data-on="false">выкл</button></label>
+            <label class="sbRow"><span>Анимация в превью</span><select id="stFpState"></select></label>
+            <div class="stBtnRow"><button id="stFpAuto" class="chip">вернуть авто-постановку</button></div>
             <span class="edGroupLabel">ЗАГОТОВКИ</span>
             <div id="stFpPresets" class="stBtnRow wrap"></div>
           </div>
 
-          <div id="stSubCarry" hidden>
-            <span class="edGroupLabel">ГДЕ МОНСТР ДЕРЖИТ ЖЕРТВУ</span>
-            <p class="stHint">Смещение и наклон тела выжившего относительно монстра.</p>
-            <div id="stCarry"></div>
-            <label class="setRow tight"><span>Манекен в превью</span><button id="stCarryPreview" class="chip" data-on="true">вкл</button></label>
+          <div id="stSubAnchor" hidden>
+            <span class="edGroupLabel">ЯКОРЬ ТЕЛА</span>
+            <p id="stAnchorNote" class="stHint"></p>
+            <label class="sbRow"><span>Положение</span><select id="stAnchorKind"></select></label>
+            <div id="stAnchor"></div>
+            <label class="setRow tight"><span>Манекен в превью</span><button id="stAnchorPreview" class="chip" data-on="true">вкл</button></label>
             <span class="edGroupLabel">ЗАГОТОВКИ</span>
-            <div id="stCarryPresets" class="stBtnRow wrap"></div>
+            <div id="stAnchorPresets" class="stBtnRow wrap"></div>
           </div>
         </aside>
       </div>
@@ -408,23 +414,34 @@
     generator.jpg generator_emissive.jpg
 </code></pre>
       <p>Вторая допустимая папка — <code>game/static/game/assets/</code>. Корневая <code>assets/</code> имеет приоритет.</p>
+
       <h3>Форматы</h3>
       <ul>
         <li><b>.glb / .gltf</b> — текстуры и клипы внутри одного файла.</li>
         <li><b>.fbx</b> — бинарный FBX 7.x, скилет и анимации поддерживаются.</li>
         <li><b>.obj</b> — статичная геометрия для реквизита.</li>
       </ul>
+
       <h3>Blender / Mixamo</h3>
       <ol>
         <li>Основание на <code>Z=0</code>, персонаж смотрит в <code>-Y</code>, <code>Ctrl+A → All Transforms</code>.</li>
         <li>FBX: <code>Forward=-Z</code>, <code>Up=Y</code>, <code>Armature+Mesh</code>, без <code>Add Leaf Bones</code>.</li>
         <li>Mixamo: модель <code>With Skin</code>, анимации <code>Without Skin</code>, <code>In Place</code>, 30 fps.</li>
       </ol>
-      <h3>Анимации в ателье</h3>
-      <p>Вкладка «Анимации» проигрывает ровно один клип за раз. Там же клипы файла назначаются
-        на состояния игры, а для выбранного состояния правится поза: сдвиг, наклон и размер
-        поверх клипа. Хост может включить показ текущих анимаций в углу экрана — кнопка
-        «названия анимаций» в песочнице или клавиша <code>N</code>.</p>
+
+      <h3>Вкладка «Анимации»</h3>
+      <p>Проигрывается ровно один клип за раз — наложения нет. Здесь же клипы файла назначаются
+        на состояния игры, а для выбранного состояния правится поза: сдвиг, наклон и размер поверх клипа.</p>
+
+      <h3>Вкладка «От 1-го лица»</h3>
+      <p>Постановка рук монстра: смещение, наклон, размер, развод рук, тряска хода, инерция мыши
+        и отдача удара. Видно только этому монстру и только от первого лица. «Превью из глаз»
+        показывает ту же картинку, что увидит игрок, и крутит выбранную анимацию.</p>
+
+      <h3>Вкладка «Якоря»</h3>
+      <p>Переноска — где монстр держит выжившего. Крюк и «лежит» — где тело странника относительно
+        крюка и земли. Расчёт в превью и в игре один и тот же, поэтому картинка совпадает.</p>
+
       <p class="warn">Кэш отключён: правьте файлы и жмите «Перечитать папки», затем «Применить к сцене».</p>
     </div>
 
@@ -449,12 +466,18 @@
     "ground": true, "shadow": true, "tint": "",
     "clips": { "attack": "Armature|Slash", "carried": "Armature|Struggle" },
     "poses": { "hooked": { "oy": 0.2, "pitch": 8, "scale": 1 } },
-    "fp": { "x": 0, "y": -0.6, "z": -0.95, "pitch": 0, "yaw": 0,
-            "roll": 0, "scale": 1, "spread": 1.2, "bob": 1, "sway": 1 },
+    "fp": { "x": 0, "y": -2.06, "z": 0.22, "pitch": 0, "yaw": 0, "roll": 0,
+            "scale": 1, "spread": 1.2, "bob": 1, "sway": 1, "punch": 1 },
     "carry": { "ox": 0.34, "oy": 1.62, "oz": -0.12,
                "pitch": 84, "yaw": 0, "roll": 8 }
+  },
+  "survivor": {
+    "hook": { "ox": 0, "oy": -0.05, "oz": -0.62, "pitch": 6, "yaw": 0, "roll": 0 },
+    "lie":  { "ox": 0, "oy": 0, "oz": 0, "pitch": 0, "yaw": 0, "roll": 0 }
   }
 }</code></pre>
+      <p class="warn">Правки применяются поверх <code>entity.json</code>. Кости между моделью и
+        анимациями переименовывать нельзя — иначе клип не привяжется.</p>
     </div>
   </div>
 </section>
@@ -479,6 +502,8 @@
       <input id="admLoginPass" type="password" placeholder="Пароль" autocomplete="off">
       <button id="admLoginBtn" class="seal">ВОЙТИ</button>
       <div id="admLoginErr" class="admErr"></div>
+      <p class="admHint">Панель открывается <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd> или <kbd>F9</kbd>.
+        Учётные данные владельца — в <code>game/admin.py</code>.</p>
     </div>
   </div>
 

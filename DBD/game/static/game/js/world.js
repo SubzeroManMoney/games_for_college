@@ -22,7 +22,6 @@ function glowTex(a, b) {
 }
 const COAT = [0x4d6377, 0x5e6b47, 0x7a4e39, 0x5c4f66];
 
-// Бесцветное преломление внутри силуэта. Скининг сохраняется — модель не ломается.
 const VEIL_VERT = `
 #include <common>
 #include <skinning_pars_vertex>
@@ -64,8 +63,8 @@ export const world = {
   hatch: null, statics: [], lamps: [], mist: [], motes: null, sparks: null, grass: null, pebbles: null,
   scratchPad: {}, bloodPad: {}, puffs: [], gore: [],
   built: false, quality: 'high', groundMat: null, wallMat: null, coverMat: null,
-  frameMat: null, trimMat: null, mapGroup: null,
-  exposure: 1.05, beamGain: 1, veilGain: 1,
+  frameMat: null, trimMat: null, mapGroup: null, hitboxes: null, _hbKey: '',
+  exposure: 1.05, beamGain: 1, veilGain: 1, wire: false, fogBase: .05, moonBase: 2.2,
   rt: null, _anyVeil: false,
   _v: new THREE.Vector3(), _v2: new THREE.Vector3(), _v3: new THREE.Vector3(),
   _res: new THREE.Vector2(),
@@ -73,8 +72,8 @@ export const world = {
   init(canvas) {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x04070a);
-    this.scene.fog = new THREE.FogExp2(0x04070a, .05);
-    this.camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, .06, 82);
+    this.scene.fog = new THREE.FogExp2(0x04070a, this.fogBase);
+    this.camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, .05, 82);
     this.camera.position.set(50, 2.3, 18);
     this.scene.add(this.camera);
 
@@ -92,7 +91,7 @@ export const world = {
     this.scene.add(new THREE.HemisphereLight(0x1a2836, 0x05080a, .28));
     this.scene.add(new THREE.AmbientLight(0x0d151d, .26));
 
-    this.moon = new THREE.DirectionalLight(0xa8c0e0, 2.2);
+    this.moon = new THREE.DirectionalLight(0xa8c0e0, this.moonBase);
     this.moon.castShadow = true;
     this.moon.shadow.mapSize.set(2048, 2048);
     const sc = this.moon.shadow.camera;
@@ -208,6 +207,49 @@ export const world = {
   setExposure(v) { this.exposure = v; this.renderer.toneMappingExposure = v; },
   setBeamGain(v) { this.beamGain = v; },
   setVeilGain(v) { this.veilGain = v; },
+  setFog(v) { this.fogBase = v; if (this.scene.fog) this.scene.fog.density = v; },
+  setMoon(v) { this.moonBase = v; if (this.moon) this.moon.intensity = v; },
+
+  setWire(on) {
+    this.wire = !!on;
+    for (const m of [this.groundMat, this.wallMat, this.coverMat, this.frameMat, this.trimMat]) {
+      if (m) { m.wireframe = this.wire; m.needsUpdate = true; }
+    }
+    if (this.mapGroup) this.mapGroup.traverse(n => {
+      if (!n.isMesh || !n.material) return;
+      (Array.isArray(n.material) ? n.material : [n.material]).forEach(mm => { mm.wireframe = this.wire; mm.needsUpdate = true; });
+    });
+  },
+
+  setHitboxes(on, snap) {
+    if (!on) { if (this.hitboxes) this.hitboxes.visible = false; return; }
+    if (!snap) return;
+    const key = JSON.stringify(snap.walls) + '|' + JSON.stringify(snap.solids);
+    if (!this.hitboxes || this._hbKey !== key) {
+      if (this.hitboxes) { this.scene.remove(this.hitboxes); this.hitboxes.geometry.dispose(); }
+      const pts = [];
+      const box = (r, h) => {
+        const x0 = r.x, x1 = r.x + r.w, z0 = r.z, z1 = r.z + r.h;
+        const c = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+        for (let i = 0; i < 4; i++) {
+          const a = c[i], b = c[(i + 1) % 4];
+          pts.push(a[0], .05, a[1], b[0], .05, b[1]);
+          pts.push(a[0], h, a[1], b[0], h, b[1]);
+          pts.push(a[0], .05, a[1], a[0], h, a[1]);
+        }
+      };
+      for (const r of snap.walls) box(r, 4);
+      for (const r of (snap.solids || [])) box(r, 1.4);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      this.hitboxes = new THREE.LineSegments(g, new THREE.LineBasicMaterial({
+        color: 0x8fd14f, transparent: true, opacity: .55, depthTest: false }));
+      this.hitboxes.renderOrder = 6;
+      this.scene.add(this.hitboxes);
+      this._hbKey = key;
+    }
+    this.hitboxes.visible = true;
+  },
 
   setQuality(q) {
     this.quality = q;
@@ -268,7 +310,7 @@ export const world = {
     this.vmEntity = entity;
     if (this.vmInst) { this.vm.remove(this.vmInst.root); this.vmInst = null; }
     if (entity && assets.protos[entity]) {
-      const inst = assets.spawn(entity, { state: 'idle', slot: 0 });
+      const inst = assets.spawn(entity, { state: 'idle', slot: 0, noCull: true });
       inst.setAutoIdle(false);
       inst.setLoop(true);
       inst.solo('idle');
@@ -281,27 +323,45 @@ export const world = {
     }
   },
 
-  applyViewmodel(fp, swayX, swayY, bob) {
+  /** Вид от первого лица живёт той же анимацией, что и тело. */
+  updateViewmodel(state, dt) {
+    if (this.vmInst) {
+      this.vmInst.play(state || 'idle', .12);
+      this.vmInst.update(dt);
+    }
+  },
+
+  applyViewmodel(fp, swayX, swayY, bob, walkPhase, moving) {
     if (!this.vm) return;
     this.vm.position.set(fp.x + swayX, fp.y + bob, fp.z);
-    this.vm.rotation.set(fp.pitch * Math.PI / 180 + swayY * .4,
-      fp.yaw * Math.PI / 180 + swayX * .6, fp.roll * Math.PI / 180, 'YXZ');
+    this.vm.rotation.set(fp.pitch * Math.PI / 180 + swayY * .35,
+      fp.yaw * Math.PI / 180 + swayX * .5, fp.roll * Math.PI / 180, 'YXZ');
     this.vm.scale.setScalar(fp.scale);
-    for (const arm of this.clawArms) arm.position.x = arm.userData.side * .5 * fp.spread;
+    if (this.claws.visible) {
+      const swing = moving ? Math.sin(walkPhase) * .16 : Math.sin(performance.now() / 900) * .02;
+      this.clawArms.forEach((a, i) => {
+        const s = a.userData.side;
+        a.position.x = s * .5 * fp.spread;
+        a.position.y = -.55 + (i ? swing : -swing) * fp.bob;
+        a.rotation.z = s * (.15 + (i ? swing : -swing) * .5);
+      });
+    }
+  },
+
+  /** Отдача удара — короткий толчок вперёд, без наклона всего тела. */
+  punchViewmodel(k, gain) {
+    const sw = Math.sin(clamp(k, 0, 1) * Math.PI);
+    if (this.vm) this.vm.position.z -= sw * .22 * (gain == null ? 1 : gain);
+    if (this.claws.visible) {
+      this.clawArms.forEach((a, i) => {
+        a.rotation.x = -sw * 1.25;
+        a.position.z = -.9 - sw * .45;
+        a.rotation.z += (i ? 1 : -1) * sw * .28;
+      });
+    }
   },
 
   setViewmode(on) { if (this.vm) this.vm.visible = !!on; },
-
-  swingViewmodel(k) {
-    const sw = Math.sin(k * Math.PI);
-    this.clawArms.forEach((a, i) => {
-      a.rotation.x = -sw * 1.3;
-      a.position.z = -.9 - sw * .5;
-      a.position.y = -.55 + sw * .25;
-      a.rotation.z = (i ? 1 : -1) * (.15 + sw * .3);
-    });
-    if (this.vmInst) this.vmInst.root.rotation.x = -sw * .35;
-  },
 
   _registerFallbacks() {
     const R = (k, f) => assets.registerFallback(k, f);
@@ -417,6 +477,7 @@ export const world = {
     if (!this.mapGroup) return;
     while (this.mapGroup.children.length) this.mapGroup.remove(this.mapGroup.children[0]);
     this.propInstances = [];
+    this._hbKey = '';
     this.lamps = this.lamps.filter(l => {
       let p = l.parent;
       while (p) { if (p === this.mapGroup) return false; p = p.parent; }
@@ -494,6 +555,7 @@ export const world = {
       p.position.set(8 + Math.random() * (S - 16), .014, 8 + Math.random() * (S - 16));
       p.receiveShadow = true; this.mapGroup.add(p);
     }
+    if (this.wire) this.setWire(true);
   },
 
   _trim(w, h) {
@@ -1067,7 +1129,7 @@ export const world = {
 
   rig(team, slot, monster) {
     const entity = team === 'killer' ? ('monster_' + (monster || 'morok')) : 'survivor';
-    const s = assets.spawn(entity, { slot, state: 'idle' });
+    const s = assets.spawn(entity, { slot, state: 'idle', noCull: true });
     const grp = s.root;
     Object.assign(grp.userData, {
       key: `${team}|${monster || ''}`, team, phase: Math.random() * 6,
@@ -1148,10 +1210,7 @@ export const world = {
       q.material.opacity = Math.max(0, 1 - (now - m[2]) / 10) * .75;
     });
   },
-  clearScratch(slot) {
-    const p = this.scratchPad[slot];
-    if (p) { this.scene.remove(p); delete this.scratchPad[slot]; }
-  },
+  clearScratch(slot) { const p = this.scratchPad[slot]; if (p) { this.scene.remove(p); delete this.scratchPad[slot]; } },
   blood(slot, x, z) {
     let m = this.bloodPad[slot];
     if (!m) {
@@ -1161,10 +1220,7 @@ export const world = {
     }
     m.position.set(x, .02, z);
   },
-  clearBlood(slot) {
-    const m = this.bloodPad[slot];
-    if (m) { this.scene.remove(m); delete this.bloodPad[slot]; }
-  },
+  clearBlood(slot) { const m = this.bloodPad[slot]; if (m) { this.scene.remove(m); delete this.bloodPad[slot]; } },
   puff(x, z) {
     if (this.puffs.length > 24) return;
     const m = new THREE.Mesh(geo('puff', () => new THREE.PlaneGeometry(.34, .34)),
@@ -1250,7 +1306,6 @@ export const world = {
     }
     this.camLamp.intensity = o.lamp == null ? 1.2 : o.lamp;
     this.camLamp.color.setHex(o.lampColor == null ? 0xc3d2e6 : o.lampColor);
-
     for (const slot in this.rigs) {
       const rig = this.rigs[slot], c = this.contacts[slot];
       if (!c) continue;
@@ -1261,7 +1316,6 @@ export const world = {
       const s = (rig.userData.team === 'killer' ? 1.25 : 1) * (mode === 'lie' ? 1.4 : 1);
       c.scale.setScalar(s);
     }
-
     const cp = this.camera.position, list = [];
     for (const l of this.lamps) {
       if (!l.parent || !l.parent.visible) { if (l.visible) l.visible = false; continue; }
@@ -1274,7 +1328,6 @@ export const world = {
       const on = i < 6 && d < (l.userData.reach || 24);
       if (l.visible !== on) l.visible = on;
     }
-    if (this.vmInst && this.vmInst.update) this.vmInst.update(dt);
   },
 
   render() {

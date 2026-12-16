@@ -3,9 +3,9 @@
   <component name="FacetManager">
     <facet type="django" name="Django">
       <configuration>
-        <option name="rootFolder" value="$MODULE_DIR$/TheForest" />
+        <option name="rootFolder" value="$MODULE_DIR$/DBD" />
         <option name="settingsModule" value="settings.py" />
-        <option name="manageScript" value="$MODULE_DIR$/TheForest/manage.py" />
+        <option name="manageScript" value="$MODULE_DIR$/DBD/manage.py" />
         <option name="environment" value="&lt;map/&gt;" />
         <option name="doNotUseTestRunner" value="false" />
         <option name="trackFilePattern" value="migrations" />
@@ -14,7 +14,7 @@
   </component>
   <component name="NewModuleRootManager">
     <content url="file://$MODULE_DIR$">
-      <sourceFolder url="file://$MODULE_DIR$/TheForest" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/DBD" isTestSource="false" />
     </content>
     <orderEntry type="jdk" jdkName="Python 3.9" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
@@ -22,13 +22,5 @@
   <component name="PyDocumentationSettings">
     <option name="format" value="PLAIN" />
     <option name="myDocStringFormat" value="Plain" />
-  </component>
-  <component name="TemplatesService">
-    <option name="TEMPLATE_CONFIGURATION" value="Chameleon" />
-    <option name="TEMPLATE_FOLDERS">
-      <list>
-        <option value="$MODULE_DIR$/Online/game/templates" />
-      </list>
-    </option>
   </component>
 </module>

@@ -2,7 +2,7 @@
 export const net = {
   ws: null, room: 'boloto', pid: null, offset: 0,
   onState: null, onSound: null, onJoined: null, onLost: null, onFail: null,
-  onOpen: null, onBlocked: null, onRoomClosed: null,
+  onOpen: null, onBlocked: null, onRoomClosed: null, onDevDenied: null,
   _delay: 900, _timer: null, _ping: 0, _hb: null, _nick: null, _halt: false,
 
   connect(room) {
@@ -40,6 +40,7 @@ export const net = {
           this.offset = (m.t + rtt / 2) - Date.now() / 1000;
         }
       } else if (m.type === 'join_error') { this._nick = null; this.onFail && this.onFail(m.error); }
+      else if (m.type === 'dev_denied') { this.onDevDenied && this.onDevDenied(m.error); }
       else if (m.type === 'rejoin_failed') {
         localStorage.removeItem('morok.pid');
         this.pid = null;
@@ -51,7 +52,7 @@ export const net = {
       } else if (m.type === 'kicked') {
         this._halt = true; this._nick = null; this.pid = null;
         localStorage.removeItem('morok.pid');
-        this.onBlocked && this.onBlocked('Отключён админом: ' + (m.reason || ''));
+        this.onBlocked && this.onBlocked('Отключён оператором: ' + (m.reason || ''));
       } else if (m.type === 'room_closed') {
         this._halt = true; this._nick = null; this.pid = null;
         localStorage.removeItem('morok.pid');

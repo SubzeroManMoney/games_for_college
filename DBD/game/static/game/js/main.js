@@ -1,7 +1,7 @@
 // game/static/game/js/main.js
 import { net } from './net.js';
 import { audio } from './audio.js';
-import { assets } from './assets.js';
+import { assets, anchorPlacement } from './assets.js';
 import { world } from './world.js';
 import { ui } from './ui.js';
 import { editor } from './editor.js';
@@ -13,7 +13,6 @@ const S_RUN = 4.2, S_WALK = 2.4, S_CROUCH = 1.2, S_CRAWL = .9;
 const K_BASE = 4.35, K_CARRY = 3.9, VEIL_V = 6.1;
 const BODY_R = .5;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const rad = d => d * Math.PI / 180;
 
 let snap = null, me = null, myRig = null, lastVersion = -1, phase = '';
 let yaw = 0, pitch = .16, vaultSeen = -1;
@@ -26,20 +25,23 @@ let sendAt = 0, shake = 0, beatAt = 0, swingAnim = 0, wasSwinging = false;
 let rayAt = 0, fpsAcc = 0, fpsN = 0, fps = 0, started = false;
 let loopRunning = false, lastDX = 0, lastDZ = 0, localSpeed = 0, localMoving = false;
 let autoLockAt = 0, mapKey = '', viewMode = 'auto', sceneDirtyAt = 0;
-let vmSwayX = 0, vmSwayY = 0, animTagAt = 0;
-let animTagOn = localStorage.getItem('morok.animtag') === '1';
+let vmSwayX = 0, vmSwayY = 0, animTagAt = 0, walkPhase = 0;
+const local = {
+  animtag: localStorage.getItem('morok.animtag') === '1',
+  wire: false, hitbox: false, fog: .05, moon: 2.2, spectate: null,
+};
 const freeCam = { pos: new THREE.Vector3(), yaw: 0, pitch: .12, on: false };
 const tmp = new THREE.Vector3(), ray = new THREE.Raycaster();
 const beamOrigin = new THREE.Vector3(), beamDir = new THREE.Vector3();
 const canvas = document.getElementById('stage');
-const animTag = document.getElementById('animTag');
-const devUi = document.getElementById('devUi');
 
 const look = { locked: false, want: false, dragging: false, fallback: false, fails: 0, retryAt: 0, releaseByUs: false };
 
 ui.init();
 world.init(canvas);
 world.setQuality('high');
+world.setFog(local.fog);
+world.setMoon(local.moon);
 editor.init();
 studio.init();
 admin.init();
@@ -67,10 +69,12 @@ assets.onProgress = (label, k) => ui.loading('Модели: ' + String(label).sp
 
 const isHost = () => !!snap && snap.host_slot === snap.my_slot;
 const killerMe = () => !!me && me.team === 'killer';
-const firstPerson = () => killerMe() && viewMode === 'auto' && !freeCam.on;
-const showSelf = () => !killerMe() || viewMode !== 'auto' || freeCam.on;
+const canDev = () => admin.can('dev');
+const firstPerson = () => killerMe() && viewMode === 'auto' && !freeCam.on && local.spectate == null;
+const showSelf = () => !killerMe() || viewMode !== 'auto' || freeCam.on || local.spectate != null;
 const overlayOpen = () => settingsOpen || studioOpen || editorOpen || admin.open;
 const monsterEntity = () => 'monster_' + ((me && me.monster) || 'morok');
+const frozenInput = () => freeCam.on || local.spectate != null;
 
 function syncJoinBox() {
   const joined = !!(snap && me);
@@ -78,70 +82,79 @@ function syncJoinBox() {
   const btn = document.getElementById('btnJoin');
   if (btn) btn.disabled = joined || started;
 }
-
 function restoreScreen() {
   if (overlayOpen()) return;
   if (!snap || !phase) { ui.show('scLobby'); syncJoinBox(); return; }
   route(phase, true);
 }
-
 function syncStudioLock() {
   const allowed = admin.can('models');
   assets.setAdminToken(allowed ? admin.token : null);
   studio.setLocked(!allowed);
 }
+function syncDevAccess() {
+  const ok = canDev();
+  ui.el.devTab.hidden = !ok || !snap || snap.phase !== 'trial';
+  if (!ok) {
+    devOpen = false;
+    ui.el.devBox.hidden = true;
+    local.animtag = false;
+    local.spectate = null;
+    if (local.wire) { local.wire = false; world.setWire(false); }
+    if (local.hitbox) { local.hitbox = false; world.setHitboxes(false); }
+    ui.animTag([], false);
+  }
+}
 admin.onToast = (t, k) => ui.toast(t, k);
-admin.onAuth = () => syncStudioLock();
+admin.onAuth = () => { syncStudioLock(); syncDevAccess(); };
 admin.onClose = () => restoreScreen();
 admin.onOpenStudio = () => { admin.hide(); openStudio(); };
 syncStudioLock();
 
-function paintDevUi() {
-  if (!devUi) return;
-  const b = devUi.querySelector('[data-devui="animtag"]');
-  if (b) b.classList.toggle('act', animTagOn);
+function sendDev(action, value) {
+  if (!canDev()) { ui.toast('Песочница доступна только операторам с правом «Песочница»'); return; }
+  net.send({ type: 'dev', action, value, token: admin.token });
 }
-function toggleAnimTag() {
-  if (!isHost()) { ui.toast('Отладку анимаций включает хост'); return; }
-  animTagOn = !animTagOn;
-  localStorage.setItem('morok.animtag', animTagOn ? '1' : '0');
-  paintDevUi();
-  ui.toast(animTagOn ? 'Названия анимаций показаны' : 'Названия анимаций скрыты', 'info');
-  if (!animTagOn && animTag) animTag.hidden = true;
-}
-if (devUi) devUi.onclick = e => {
-  const b = e.target.closest('[data-devui]');
-  if (b && b.dataset.devui === 'animtag') toggleAnimTag();
-};
-paintDevUi();
-
-function drawAnimTag(now) {
-  if (!animTag) return;
-  const show = animTagOn && isHost() && snap && snap.phase === 'trial' && !overlayOpen();
-  animTag.hidden = !show;
-  if (!show) return;
-  if (now - animTagAt < 140) return;
-  animTagAt = now;
-  let html = '<b>АНИМАЦИИ</b>';
-  for (const p of snap.people) {
-    const rig = world.rigs[p.slot];
-    if (!rig) continue;
-    const a = rig.userData.anim;
-    const info = a && a.info ? a.info() : null;
-    const state = rig.userData.dbgState || '—';
-    const clip = info && info.source ? info.source : (rig.userData.custom ? '—' : 'процедурная');
-    const t = info ? `${info.time.toFixed(2)}/${info.duration.toFixed(2)}` : '';
-    html += `<div class="animRow${p.me ? ' me' : ''}${rig.visible ? '' : ' off'}">
-      <span class="an">${ui.esc(p.nick)}</span>
-      <span class="as">${ui.esc(state)}</span>
-      <span class="ac">${ui.esc(clip)}</span>
-      <span class="at">${t}</span></div>`;
+function setLocal(key, v) {
+  local[key] = v;
+  if (key === 'animtag') {
+    localStorage.setItem('morok.animtag', v ? '1' : '0');
+    if (!v) ui.animTag([], false);
   }
-  animTag.innerHTML = html;
+  if (key === 'wire') world.setWire(v);
+  if (key === 'hitbox') world.setHitboxes(v, snap);
+  if (key === 'fog') world.setFog(v);
+  if (key === 'moon') world.setMoon(v);
+  if (key === 'spectate') {
+    local.spectate = v === '' || v == null ? null : +v;
+    if (local.spectate != null) { freeCam.on = false; ui.toast('Наблюдение за игроком. C — свободная камера', 'info'); }
+  }
 }
+
+ui.el.devBody.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const act = b.dataset.act;
+  if (b.dataset.local) { setLocal(act, !local[act]); return; }
+  const val = b.dataset.val ? ui.sandboxValue(b.dataset.val) : undefined;
+  sendDev(act, val);
+});
+ui.el.devBody.addEventListener('input', e => {
+  const inp = e.target.closest('[data-set]');
+  if (!inp) return;
+  const v = parseFloat(inp.value);
+  if (inp.dataset.local) setLocal(inp.dataset.set, v);
+  else sendDev(inp.dataset.set, v);
+});
+ui.el.devBody.addEventListener('change', e => {
+  const sel = e.target.closest('[data-sel]');
+  if (!sel) return;
+  if (sel.dataset.local) setLocal(sel.dataset.sel, sel.value);
+});
 
 function setView(mode) {
-  if (!isHost()) { ui.toast('Вид меняет только хост'); return; }
+  if (!canDev()) { ui.toast('Вид меняет оператор с правом «Песочница»'); return; }
+  local.spectate = null;
   if (mode === 'free') {
     if (!freeCam.on) {
       freeCam.pos.copy(world.camera.position);
@@ -155,11 +168,12 @@ function setView(mode) {
     viewMode = mode === 'third' ? 'third' : 'auto';
     ui.toast(viewMode === 'third' ? 'Вид от третьего лица' : 'Вид от первого лица', 'info');
   }
-  ui.viewState(viewMode, isHost(), killerMe());
+  ui.viewState(viewMode, canDev(), killerMe());
   if (snap) { lastVersion = -1; absorb(snap); }
 }
 function cycleView() {
-  if (!isHost()) { ui.toast('Вид меняет только хост'); return; }
+  if (!canDev()) { ui.toast('Вид меняет оператор с правом «Песочница»'); return; }
+  if (local.spectate != null) { setLocal('spectate', ''); setView(killerMe() ? 'auto' : 'third'); return; }
   if (freeCam.on) { setView(killerMe() ? 'auto' : 'third'); return; }
   if (!killerMe()) { setView('free'); return; }
   setView(viewMode === 'auto' ? 'third' : viewMode === 'third' ? 'free' : 'auto');
@@ -202,10 +216,9 @@ ui.el.diffRow.onclick = e => { const d = e.target.closest('[data-diff]'); if (d)
 ui.el.devTab.onclick = () => {
   devOpen = !devOpen;
   ui.el.devBox.hidden = !devOpen;
-  if (devOpen && snap && me) { ui.devPanel(snap, me, fps); ui.viewState(viewMode, isHost(), killerMe()); paintDevUi(); }
+  if (devOpen && snap && me) { ui.devRead(snap, me, fps, local); ui.syncSandbox(snap, me, local, assets.list()); ui.viewState(viewMode, canDev(), killerMe()); }
 };
 ui.el.devClose.onclick = () => { devOpen = false; ui.el.devBox.hidden = true; };
-ui.el.devBody.onclick = e => { const b = e.target.closest('[data-dev]'); if (b) net.send({ type: 'dev', action: b.dataset.dev }); };
 ui.el.devView.onclick = e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); };
 
 function openSettings() {
@@ -221,7 +234,7 @@ function closeSettings() {
   restoreScreen();
 }
 function openStudio() {
-  if (!admin.can('models')) { ui.toast('Нужен вход в админку с правом «Модели» (Ctrl+Shift+A)'); return; }
+  if (!admin.can('models')) { ui.toast('Нужен вход в панель с правом «Модели» (Ctrl+Alt+M)'); return; }
   settingsOpen = false; studioOpen = true;
   ui.show('scStudio'); releaseLock();
   studio.onToast = (t, k) => ui.toast(t, k);
@@ -265,6 +278,7 @@ ui.el.studioApply.onclick = async () => {
   ui.loading('Перезагрузка моделей', 0);
   assets.reset();
   try { await assets.fetchManifest(); await assets.preload(PRELOAD); } catch (e) { /* заглушки */ }
+  world.vmEntity = '';
   world.setViewmodelEntity('');
   rebuildScene();
   ui.loading('', null);
@@ -301,6 +315,7 @@ function rebuildScene() {
   }
   if (world.hatch) { world.scene.remove(world.hatch); world.hatch = null; }
   if (snap) { world.rebuildMap(snap); mapKey = JSON.stringify(snap.world); absorb(snap); }
+  if (local.hitbox) world.setHitboxes(true, snap);
   lastVersion = -1;
   sceneDirtyAt = 0;
 }
@@ -319,7 +334,7 @@ function enter() {
 function backToEntrance(msg) {
   started = false;
   snap = null; me = null; myRig = null; phase = ''; lastVersion = -1; mapKey = '';
-  freeCam.on = false; viewMode = 'auto';
+  freeCam.on = false; viewMode = 'auto'; local.spectate = null;
   settingsOpen = false; studioOpen = false; editorOpen = false;
   studio.close();
   world.setViewmodelEntity('');
@@ -328,24 +343,18 @@ function backToEntrance(msg) {
   ui.el.roster.hidden = true;
   ui.el.mapLine.hidden = true;
   ui.el.hostTools.hidden = true;
-  if (animTag) animTag.hidden = true;
   syncJoinBox();
+  syncDevAccess();
   if (msg) ui.toast(msg, 'info');
 }
 
 net.onOpen = () => {
   const nav = navigator;
-  net.send({
-    type: 'hello',
-    device: {
-      platform: nav.platform || '',
-      screen: `${screen.width}×${screen.height}`,
-      lang: nav.language || '',
-      tz: (Intl.DateTimeFormat().resolvedOptions() || {}).timeZone || '',
-      cores: nav.hardwareConcurrency || '',
-      touch: ('ontouchstart' in window) ? 'да' : 'нет',
-    },
-  });
+  net.send({ type: 'hello', device: {
+    platform: nav.platform || '', screen: `${screen.width}×${screen.height}`,
+    lang: nav.language || '', tz: (Intl.DateTimeFormat().resolvedOptions() || {}).timeZone || '',
+    cores: nav.hardwareConcurrency || '', touch: ('ontouchstart' in window) ? 'да' : 'нет',
+  } });
 };
 net.onJoined = s => { absorb(s); route(s.phase); syncJoinBox(); };
 net.onState = s => { if (s.version === lastVersion) return; lastVersion = s.version; absorb(s); route(s.phase); };
@@ -353,6 +362,7 @@ net.onFail = msg => { started = false; syncJoinBox(); ui.show('scLobby'); ui.toa
 net.onLost = () => { localStorage.removeItem('morok.pid'); backToEntrance('Сессия потеряна. Войдите снова.'); };
 net.onBlocked = msg => backToEntrance(msg);
 net.onRoomClosed = reason => backToEntrance('Комната закрыта: ' + reason);
+net.onDevDenied = msg => ui.toast(msg || 'Нет права на песочницу');
 net.onSound = (name, x, z) => {
   audio.play(name, x, z, me);
   const map = {
@@ -382,8 +392,10 @@ function absorb(s) {
   world.build(s);
   mapKey = JSON.stringify(s.world);
   if (prevMap && prevMap !== mapKey) { rebuildScene(); return; }
-  if (!isHost() && (viewMode !== 'auto' || freeCam.on)) { viewMode = 'auto'; freeCam.on = false; }
-  if (!isHost() && animTagOn && animTag) animTag.hidden = true;
+  if (!canDev() && (viewMode !== 'auto' || freeCam.on || local.spectate != null)) {
+    viewMode = 'auto'; freeCam.on = false; local.spectate = null;
+  }
+  if (local.spectate != null && !s.people.some(p => p.slot === local.spectate)) local.spectate = null;
   world.setViewmodelEntity(killerMe() ? monsterEntity() : '');
   const kview = s.my_team === 'killer' || (me && me.reveal);
   world.sync(s, kview);
@@ -425,8 +437,9 @@ function absorb(s) {
     }
   }
   world.markVeil(anyVeil);
-  ui.viewState(viewMode, isHost(), killerMe());
-  paintDevUi();
+  if (local.hitbox) world.setHitboxes(true, s);
+  ui.viewState(viewMode, canDev(), killerMe());
+  syncDevAccess();
   syncJoinBox();
 }
 
@@ -441,12 +454,12 @@ function route(next, force) {
   if (changed) ui.prepSig = '';
   if (next === 'lobby') {
     ui.show('scLobby'); ui.lobby(snap); releaseLock();
-    freeCam.on = false; viewMode = 'auto';
+    freeCam.on = false; viewMode = 'auto'; local.spectate = null;
   } else if (next === 'prep') {
     ui.show('scPrep');
     ui.prep(snap, i => net.send({ type: 'pick_item', item: i }),
       m => net.send({ type: 'pick_monster', monster: m }),
-      () => net.send({ type: 'dev', action: 'prep_skip' }));
+      () => net.send({ type: 'dev', action: 'prep_skip', token: admin.token }));
     if (changed) seedCamera();
     releaseLock();
     ui.cue(false);
@@ -454,17 +467,17 @@ function route(next, force) {
     ui.show(null);
     if (changed) seedCamera();
     audio.tension(0);
-    if (snap) { ui.trial(snap, fps); ui.viewState(viewMode, isHost(), killerMe()); paintDevUi(); }
+    if (snap) { ui.trial(snap, fps); ui.viewState(viewMode, canDev(), killerMe()); }
     if (changed && wasPrep) autoLockAt = performance.now();
     requestLock(false);
   } else if (next === 'over') {
     ui.show('scOver'); ui.over(snap); audio.tension(0); releaseLock();
-    freeCam.on = false; viewMode = 'auto';
+    freeCam.on = false; viewMode = 'auto'; local.spectate = null;
   }
+  syncDevAccess();
   syncJoinBox();
 }
 
-/** Полный сброс ориентации: هیچ остаточного крена от lookAt не остаётся. */
 function aimCamera(pitchRad, yawRad) {
   const cam = world.camera;
   cam.up.set(0, 1, 0);
@@ -543,7 +556,7 @@ function sendSkill() {
   net.send({ type: 'skill', result: res });
 }
 function killerSwing(held) {
-  if (!killerMe() || freeCam.on) return;
+  if (!killerMe() || frozenInput()) return;
   if (me.veil !== 'off') {
     ui.toast(me.veil === 'exiting' ? 'Выход из пелены — бить нельзя' : 'В пелене бить нельзя. Q — выйти.');
     return;
@@ -554,8 +567,13 @@ function killerSwing(held) {
 }
 const canLook = () => look.locked || (look.fallback && look.dragging);
 
+/** Панель: Ctrl+Alt+M либо F9 — не конфликтует с сочетаниями браузеров. */
+function adminCombo(e) {
+  if (e.code === 'F9') return true;
+  return (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'KeyM' || e.key === 'm' || e.key === 'M'));
+}
 addEventListener('keydown', e => {
-  if (e.ctrlKey && e.shiftKey && (e.code === 'KeyA' || e.key === 'A' || e.key === 'a')) {
+  if (adminCombo(e)) {
     e.preventDefault();
     if (studioOpen) closeStudio();
     if (editorOpen) { editor.close(); editorOpen = false; }
@@ -579,14 +597,16 @@ addEventListener('keydown', e => {
   if (phase === 'trial' && !look.locked && !look.fallback && e.code !== 'Tab') requestLock(false);
   if (e.code === 'Space') {
     e.preventDefault();
-    if (freeCam.on) return;
+    if (frozenInput()) return;
     if (ui.skillOn) sendSkill();
     else if (snap && snap.phase === 'trial' && killerMe() && canLook()) killerSwing(0);
   }
-  if (e.code === 'KeyF' && me && me.team === 'survivor' && !freeCam.on) { lantern = !lantern; ui.lanternState(lantern); }
+  if (e.code === 'KeyF' && me && me.team === 'survivor' && !frozenInput()) { lantern = !lantern; ui.lanternState(lantern); }
   if (e.code === 'KeyV' && phase === 'trial') cycleView();
-  if (e.code === 'KeyN' && phase === 'trial') toggleAnimTag();
-  if (e.code === 'KeyC' && phase === 'trial') { if (freeCam.on) setView(killerMe() ? 'auto' : 'third'); else setView('free'); }
+  if (e.code === 'KeyN' && phase === 'trial' && canDev()) setLocal('animtag', !local.animtag);
+  if (e.code === 'KeyC' && phase === 'trial' && canDev()) {
+    if (freeCam.on) setView(killerMe() ? 'auto' : 'third'); else setView('free');
+  }
   if (e.code.startsWith('Arrow')) e.preventDefault();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
@@ -606,8 +626,8 @@ canvas.addEventListener('mousedown', e => {
   if (snap.phase === 'prep') return;
   if (!look.locked && !look.fallback) { requestLock(false); return; }
   if (e.button !== 0) return;
-  if (ui.skillOn && !freeCam.on) { sendSkill(); return; }
-  if (killerMe() && !freeCam.on) swingAt = performance.now();
+  if (ui.skillOn && !frozenInput()) { sendSkill(); return; }
+  if (killerMe() && !frozenInput()) swingAt = performance.now();
 });
 addEventListener('mouseup', e => {
   if (e.button === 0) look.dragging = false;
@@ -622,12 +642,12 @@ ui.el.scSettings.addEventListener('mousedown', e => {
 });
 
 function withAim(extra) {
-  const frozen = freeCam.on;
+  const f = frozenInput();
   return Object.assign({
-    dx: frozen ? 0 : lastDX, dz: frozen ? 0 : lastDZ, yaw,
-    running: !frozen && !!(keys.ShiftLeft || keys.ShiftRight),
-    crouching: !frozen && !!(keys.ControlLeft || keys.ControlRight),
-    hold: !frozen && !!keys.KeyE, item: !frozen && !!keys.KeyQ,
+    dx: f ? 0 : lastDX, dz: f ? 0 : lastDZ, yaw,
+    running: !f && !!(keys.ShiftLeft || keys.ShiftRight),
+    crouching: !f && !!(keys.ControlLeft || keys.ControlRight),
+    hold: !f && !!keys.KeyE, item: !f && !!keys.KeyQ,
   }, extra);
 }
 
@@ -675,6 +695,10 @@ function slide(nx, nz) {
 function promptFor() {
   if (!snap || snap.phase !== 'trial' || !me || me.dead || me.escaped) return null;
   const K = (text, key) => ({ text, key });
+  if (local.spectate != null) {
+    const t = snap.people.find(p => p.slot === local.spectate);
+    return K(`НАБЛЮДЕНИЕ · ${t ? t.nick : '—'} · V — вернуть вид`, 'V');
+  }
   if (freeCam.on) return K('СВОБОДНАЯ КАМЕРА · WASD · SPACE вверх · CTRL вниз · SHIFT быстрее', 'C');
   if (me.locker >= 0) return K('ВЫЙТИ ИЗ ШКАФА', 'E');
   if (me.channel) {
@@ -705,7 +729,7 @@ function promptFor() {
       if (gate) return gate.open ? K('БЕГИТЕ ЗА ВОРОТА', null)
         : K(`ОТКРЫТЬ ВОРОТА · ${(gate.pct / 20 * 100).toFixed(0)}%`, 'E');
     }
-    if (me.item && me.item.charges > 0) {
+    if (me.item && (me.inf_charges || me.item.charges > 0)) {
       const label = me.item.id === 'aptechka' ? 'ЛЕЧИТЬ СЕБЯ АПТЕЧКОЙ'
         : me.item.id === 'instrumenty' ? 'УСКОРИТЬ РЕМОНТ ИНСТРУМЕНТАМИ' : 'СВЕТИТЬ ФОНАРЁМ';
       return K(label, 'Q');
@@ -778,16 +802,20 @@ function animStateFor(p, movingLocal, speedLocal) {
   return 'walk';
 }
 
-function applyBodyPose(rig, p, hangY, lieY) {
+/** Якоря тела считаются одной функцией и в игре, и в ателье. */
+function applyBodyPose(rig, p) {
   const u = rig.userData, anim = u.anim, L = u.limbs;
-  const hasDown = anim && (anim.has('down') || anim.has('crawl'));
+  const hangY = snap.hang_y || 2.74, lieY = snap.lie_y || .34;
   const hasHook = anim && anim.has('hooked');
+  const hasDown = anim && (anim.has('down') || anim.has('crawl'));
   const hasCarried = anim && anim.has('carried');
   if (p.hooked) {
     u.poseMode = 'hook';
     rig.scale.set(1, 1, 1);
-    rig.position.y = hasHook ? 0 : Math.max(.4, hangY - (u.height || 1.85) * .74);
-    rig.rotation.set(hasHook ? 0 : .16, rig.rotation.y, hasHook ? 0 : Math.sin(performance.now() / 1400) * .05, 'YXZ');
+    const a = assets.anchor('survivor', 'hook');
+    const t = anchorPlacement('hook', 0, a, hangY - (u.height || 1.85) * .74 + .05, lieY);
+    rig.position.set(p.x + t.x, t.y, p.z + t.z);
+    rig.rotation.set(hasHook ? 0 : t.rx, t.ry, hasHook ? 0 : t.rz, 'YXZ');
     if (!hasHook && L) {
       L.armL.rotation.set(-2.5, 0, .35); L.armR.rotation.set(-2.5, 0, -.35);
       L.elL.rotation.x = -.3; L.elR.rotation.x = -.3;
@@ -800,6 +828,13 @@ function applyBodyPose(rig, p, hangY, lieY) {
   if (p.carried) {
     u.poseMode = 'carry';
     rig.scale.set(1, 1, 1);
+    const carrier = snap.people.find(q => q.slot === p.carrier_slot);
+    const ent = 'monster_' + (p.carrier_monster || (carrier && carrier.monster) || 'morok');
+    const cyaw = carrier ? carrier.yaw : p.yaw;
+    const bx = carrier ? carrier.x : p.x, bz = carrier ? carrier.z : p.z;
+    const t = anchorPlacement('carry', cyaw, assets.anchor(ent, 'carry'), hangY, lieY);
+    rig.position.set(bx + t.x, t.y, bz + t.z);
+    rig.rotation.set(hasCarried ? 0 : t.rx, t.ry, hasCarried ? 0 : t.rz, 'YXZ');
     if (!hasCarried && L) {
       L.armL.rotation.set(-.9, 0, .5); L.armR.rotation.set(-.9, 0, -.5);
       L.elL.rotation.x = -.8; L.elR.rotation.x = -.8;
@@ -814,9 +849,9 @@ function applyBodyPose(rig, p, hangY, lieY) {
     rig.scale.set(1, 1, 1);
     if (hasDown) { rig.rotation.x = 0; rig.rotation.z = 0; rig.position.y = 0; }
     else {
-      rig.rotation.x = .1;
-      rig.rotation.z = Math.PI / 2 * .94;
-      rig.position.y = lieY;
+      const t = anchorPlacement('lie', p.yaw, assets.anchor('survivor', 'lie'), hangY, lieY);
+      rig.position.y = t.y;
+      rig.rotation.set(t.rx, rig.rotation.y, t.rz, 'YXZ');
       if (L) {
         L.armL.rotation.set(-.5, 0, .7); L.armR.rotation.set(-.2, 0, -.5);
         L.elL.rotation.x = -.7; L.elR.rotation.x = -.4;
@@ -834,19 +869,6 @@ function applyBodyPose(rig, p, hangY, lieY) {
   }
 }
 
-function applyCarryOffset(rig, p) {
-  const carrier = snap.people.find(q => q.slot === p.carrier_slot);
-  const ent = 'monster_' + (p.carrier_monster || (carrier && carrier.monster) || 'morok');
-  const c = assets.carry(ent);
-  const cyaw = carrier ? carrier.yaw : p.yaw;
-  const s = Math.sin(cyaw), co = Math.cos(cyaw);
-  const bx = carrier ? carrier.x : p.x, bz = carrier ? carrier.z : p.z;
-  rig.position.x = bx + c.ox * co + c.oz * s;
-  rig.position.z = bz - c.ox * s + c.oz * co;
-  rig.position.y = c.oy;
-  rig.rotation.set(rad(c.pitch), cyaw + Math.PI + rad(c.yaw), rad(c.roll), 'YXZ');
-}
-
 function safe(label, fn) {
   try { fn(); } catch (err) {
     if (!safe._seen) safe._seen = {};
@@ -861,8 +883,8 @@ function step(dt) {
   if (sceneDirtyAt && now - sceneDirtyAt > 240 && snap) rebuildScene();
   if (!snap) {
     const a = now / 7000;
-    cam.position.set(50 + Math.cos(a) * 26, 11, 50 + Math.sin(a) * 26);
     cam.up.set(0, 1, 0);
+    cam.position.set(50 + Math.cos(a) * 26, 11, 50 + Math.sin(a) * 26);
     cam.lookAt(50, 1.6, 50);
     world.setViewmode(false);
     safe('world', () => world.step(paused ? 0 : dt, cam.position, {
@@ -870,7 +892,7 @@ function step(dt) {
         color: 0xbcd0e8, angle: .8, penumbra: .85, distance: 28 },
       lamp: 1.1, lampColor: 0xa8bcd8,
     }));
-    if (animTag) animTag.hidden = true;
+    ui.animTag([], false);
     return;
   }
 
@@ -900,10 +922,11 @@ function step(dt) {
   let lamp = 1.2, lampColor = 0xc3d2e6, beamGlow = 0;
   localSpeed = 0; localMoving = false;
   let focus = myRig ? myRig.position : null;
+  let myState = 'idle';
   world.setViewmode(false);
 
   if (snap.phase === 'trial' && myRig && me && !me.dead && !me.escaped && !paused) {
-    const active = canLook() && !freeCam.on;
+    const active = canLook() && !frozenInput();
     const fwd = active ? (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) : 0;
     const side = active ? (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) : 0;
     let dx = Math.sin(yaw) * fwd - Math.cos(yaw) * side;
@@ -911,9 +934,9 @@ function step(dt) {
     const mag = Math.hypot(dx, dz);
     if (mag > 0) { dx /= mag; dz /= mag; }
     lastDX = dx; lastDZ = dz;
-    const mul = me.speed_mul || 1;
+    const mul = (me.speed_mul || 1) * (snap.world_speed || 1);
     let v;
-    if (inLocker || me.caught || me.stunned || me.vaulting || me.rushing) v = 0;
+    if (snap.frozen || inLocker || me.caught || me.stunned || me.vaulting || me.rushing) v = 0;
     else if (killerMe()) {
       let base;
       if (me.blinded) base = K_BASE * .45;
@@ -936,32 +959,44 @@ function step(dt) {
     const edge = me.noclip ? (snap.noclip_edge || .6) : (snap.edge || 1.6);
     myRig.position.x = clamp(nx, edge, snap.size - edge);
     myRig.position.z = clamp(nz, edge, snap.size - edge);
-    myRig.rotation.y = yaw + Math.PI;
+    if (!me.hooked && !me.carried) myRig.rotation.y = yaw + Math.PI;
     localSpeed = Math.hypot(myRig.position.x - px, myRig.position.z - pz) / Math.max(dt, 1e-4);
     localMoving = localSpeed > .35;
-    applyBodyPose(myRig, me, snap.hang_y || 2.74, snap.lie_y || .34);
-    if (me.carried) applyCarryOffset(myRig, me);
-    if (localMoving && me.running && !inLocker && me.hp > 0) {
-      stepAt -= dt;
-      if (stepAt <= 0) { stepAt = .32; world.puff(myRig.position.x, myRig.position.z); }
-    }
-    if (me.x !== undefined && !me.carried) {
+    walkPhase += dt * (localMoving ? (localSpeed > 3.3 ? 11 : 6.5) : 2.4);
+    if (me.x !== undefined && !me.carried && !me.hooked) {
       const err = Math.hypot(me.x - myRig.position.x, me.z - myRig.position.z);
-      if (err > 1.6 || me.vaulting || me.rushing || inLocker || freeCam.on) {
+      if (err > 1.6 || me.vaulting || me.rushing || inLocker || frozenInput()) {
         myRig.position.x = me.x; myRig.position.z = me.z;
       } else if (err > .6) {
         myRig.position.x += (me.x - myRig.position.x) * .1;
         myRig.position.z += (me.z - myRig.position.z) * .1;
       }
     }
+    myState = animStateFor(me, localMoving, localSpeed);
+    applyBodyPose(myRig, me);
+    assets.applyPose(myRig, myRig.userData.entity, myState);
+    if (localMoving && me.running && !inLocker && me.hp > 0) {
+      stepAt -= dt;
+      if (stepAt <= 0) { stepAt = .32; world.puff(myRig.position.x, myRig.position.z); }
+    }
     const t = myRig.position;
     const bob = localMoving ? Math.sin(now / 140) * .035 : 0;
-
     if (me.swinging && !wasSwinging) swingAnim = 1;
     wasSwinging = !!me.swinging;
     swingAnim = Math.max(0, swingAnim - dt * 3.4);
 
-    if (freeCam.on) {
+    const spec = local.spectate != null ? snap.people.find(p => p.slot === local.spectate) : null;
+    if (spec && spec.x !== undefined) {
+      const d = 4.6 * Math.cos(pitch);
+      tmp.set(spec.x - Math.sin(yaw) * d, Math.max(1, 2.2 + Math.sin(pitch) * 3), spec.z - Math.cos(yaw) * d);
+      cam.up.set(0, 1, 0);
+      cam.position.lerp(tmp, .2);
+      cam.lookAt(spec.x, 1.5 - Math.sin(pitch) * 1.2, spec.z);
+      beamOn = true; beamGain = .8; beamColor = 0xbcd0e8; beamAngle = .8; beamPen = .85; beamDist = 26;
+      lamp = 1; lampColor = 0xa8bcd8;
+      focus = cam.position;
+      localMoving = false; localSpeed = 0;
+    } else if (freeCam.on) {
       const boost = (keys.ShiftLeft || keys.ShiftRight) ? 2.6 : 1;
       const sp = 11 * boost * dt;
       const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
@@ -990,25 +1025,26 @@ function step(dt) {
       aimCamera(-pitch, yaw + Math.PI);
       const fp = assets.fp(monsterEntity());
       world.setViewmode(me.veil !== 'on');
-      world.applyViewmodel(fp, vmSwayX * fp.sway, vmSwayY * fp.sway, bob * fp.bob);
-      world.swingViewmodel(swingAnim);
+      world.applyViewmodel(fp, vmSwayX * fp.sway, vmSwayY * fp.sway, bob * fp.bob, walkPhase, localMoving);
+      world.updateViewmodel(myState, dt);
+      world.punchViewmodel(swingAnim, fp.punch);
       beamOn = true; beamGain = me.veil === 'off' ? .75 : .3; beamColor = 0xbccadd;
       beamAngle = .74; beamPen = .8; beamDist = 20;
       lamp = .8; lampColor = 0xa8b8d0;
     } else {
       const downed = me.hp === 0 && !me.carried;
       const dist = (downed ? 3.2 : killerMe() ? 4.8 : 4.2) * Math.cos(pitch);
-      const aimY = me.carried ? (assets.carry(monsterEntity()).oy + .4)
-        : downed ? .5 : killerMe() ? 1.8 : 1.5;
+      const baseY = me.carried || me.hooked ? myRig.position.y : t.y;
+      const aimY = me.carried || me.hooked ? baseY + .3 : downed ? .5 : killerMe() ? 1.8 : 1.5;
       tmp.set(
         t.x - Math.sin(yaw) * dist - Math.cos(yaw) * .55,
-        Math.max(.7, (me.carried ? 0 : t.y) + (downed ? 1.1 : killerMe() ? 2.4 : 2) + Math.sin(pitch) * 3),
+        Math.max(.7, baseY + (downed ? 1.1 : killerMe() ? 2.4 : 2) + Math.sin(pitch) * 3),
         t.z - Math.cos(yaw) * dist + Math.sin(yaw) * .55);
       cam.up.set(0, 1, 0);
       cam.position.lerp(tmp, .2);
       cam.lookAt(t.x + Math.sin(yaw) * 2, aimY - Math.sin(pitch) * 1.2, t.z + Math.cos(yaw) * 2);
       if (killerMe()) {
-        world.swingViewmodel(swingAnim);
+        world.punchViewmodel(swingAnim, 1);
         beamOn = true; beamGain = me.veil === 'off' ? .7 : .3; beamColor = 0xbccadd;
         beamAngle = .7; beamPen = .8; beamDist = 20;
         lamp = .8; lampColor = 0xa8b8d0;
@@ -1023,7 +1059,7 @@ function step(dt) {
     if (now - sendAt > 80) {
       sendAt = now;
       const input = withAim({});
-      if (!freeCam.on) {
+      if (!frozenInput()) {
         if (keys.KeyE && !holdPrev) input.action = 'interact';
         else if (!keys.KeyE && holdPrev) input.action = 'release';
         if (keys.KeyQ && !powerPrev && killerMe()) input.action = 'power';
@@ -1047,8 +1083,8 @@ function step(dt) {
     }
     safe('pings', () => ui.drawPings(cam, killerMe() || me.reveal, tmp));
     safe('plate', () => hoverPlate(now));
-    ui.cue(!look.locked && !look.fallback && !freeCam.on);
-    ui.el.hint.hidden = look.locked || look.fallback || freeCam.on;
+    ui.cue(!look.locked && !look.fallback && !frozenInput());
+    ui.el.hint.hidden = look.locked || look.fallback || frozenInput();
   } else if (snap.phase === 'prep' && !paused) {
     const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
     const s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
@@ -1062,7 +1098,7 @@ function step(dt) {
     safe('prep', () => ui.prep(snap,
       i => net.send({ type: 'pick_item', item: i }),
       m => net.send({ type: 'pick_monster', monster: m }),
-      () => net.send({ type: 'dev', action: 'prep_skip' })));
+      () => sendDev('prep_skip')));
     ui.cue(false);
   } else {
     beamOn = false; lamp = .9;
@@ -1082,23 +1118,22 @@ function step(dt) {
     for (const p of snap.people) {
       const rig = world.rigs[p.slot];
       if (!rig) continue;
-      if (!p.me && p.x !== undefined && rig.visible && !p.carried) {
+      if (!p.me && p.x !== undefined && rig.visible && !p.carried && !p.hooked) {
         rig.position.x += (p.x - rig.position.x) * .22;
         rig.position.z += (p.z - rig.position.z) * .22;
       }
-      if (!p.carried) {
+      if (!p.carried && !p.hooked) {
         const target = p.yaw + Math.PI;
         let d = target - rig.rotation.y;
         while (d > Math.PI) d -= Math.PI * 2;
         while (d < -Math.PI) d += Math.PI * 2;
         rig.rotation.y += d * .22;
       }
-      if (!p.me) applyBodyPose(rig, p, snap.hang_y || 2.74, snap.lie_y || .34);
-      if (p.carried && rig.visible) applyCarryOffset(rig, p);
-      const anim = rig.userData.anim;
-      const want = animStateFor(p, localMoving, localSpeed);
+      const want = p.me ? myState : animStateFor(p, false, 0);
+      if (!p.me) applyBodyPose(rig, p);
       rig.userData.dbgState = want;
       assets.applyPose(rig, rig.userData.entity, want);
+      const anim = rig.userData.anim;
       if (anim && anim.custom) {
         anim.play(want);
         anim.update(paused ? 0 : dt);
@@ -1130,7 +1165,7 @@ function step(dt) {
 
   if (beamOn) {
     cam.getWorldDirection(beamDir);
-    if (freeCam.on || firstPerson() || inLocker || studioOpen || editorOpen || snap.phase !== 'trial') {
+    if (frozenInput() || firstPerson() || inLocker || studioOpen || editorOpen || snap.phase !== 'trial') {
       beamOrigin.copy(cam.position);
     } else {
       beamOrigin.copy(myRig.position);
@@ -1150,8 +1185,32 @@ function step(dt) {
     if (expired) { ui.skillVerdict('fail'); audio.play('skill_fail'); net.send({ type: 'skill', result: 'fail' }); }
     ui.skillDraw();
   });
-  safe('hud', () => { if (snap.phase === 'trial' && !paused) ui.trial(snap, fps); });
-  safe('animTag', () => drawAnimTag(now));
+  safe('hud', () => {
+    if (snap.phase !== 'trial' || paused) return;
+    ui.trial(snap, fps);
+    ui.devRead(snap, me, fps, local);
+    ui.syncSandbox(snap, me, local, assets.list());
+  });
+  safe('animTag', () => {
+    const show = local.animtag && canDev() && snap.phase === 'trial' && !paused;
+    if (!show) { ui.animTag([], false); return; }
+    if (now - animTagAt < 140) return;
+    animTagAt = now;
+    const rows = [];
+    for (const p of snap.people) {
+      const rig = world.rigs[p.slot];
+      if (!rig) continue;
+      const a = rig.userData.anim;
+      const info = a && a.info ? a.info() : null;
+      rows.push({
+        nick: p.nick, me: p.me, visible: rig.visible,
+        state: rig.userData.dbgState || '—',
+        clip: info && info.source ? info.source : (rig.userData.custom ? '—' : 'процедурная'),
+        time: info ? `${info.time.toFixed(2)}/${info.duration.toFixed(2)}` : '',
+      });
+    }
+    ui.animTag(rows, true);
+  });
   if (shake > 0) {
     cam.position.x += (Math.random() - .5) * shake * .05;
     cam.position.y += (Math.random() - .5) * shake * .05;

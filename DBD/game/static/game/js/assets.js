@@ -1,6 +1,6 @@
 // game/static/game/js/assets.js
-// Пайплайн моделей: заглушки, файлы, браузерные трансформы, переназначение
-// клипов, поправки поз, вид от первого лица и точка переноски.
+// Пайплайн моделей: заглушки, файлы, браузерные правки, переназначение клипов,
+// поправки поз, вид от первого лица и якоря тела (переноска / крюк / лежит).
 const THREE = window.THREE;
 
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/';
@@ -32,14 +32,23 @@ const FALLBACK_CHAIN = {
 const ONESHOT = new Set(['attack', 'lunge', 'hit', 'down', 'death', 'vault', 'interact', 'power', 'stun', 'open']);
 const POSE_STATES = new Set(['down', 'crawl', 'hooked', 'carried', 'death']);
 
-export const BLANK_FP = () => ({ x: 0, y: -.55, z: -.9, pitch: 0, yaw: 0, roll: 0, scale: 1, spread: 1, bob: 1, sway: 1 });
-export const BLANK_CARRY = () => ({ ox: 0, oy: 1.35, oz: -.35, pitch: 78, yaw: 0, roll: 0 });
 export const BLANK_POSE = () => ({ ox: 0, oy: 0, oz: 0, pitch: 0, yaw: 0, roll: 0, scale: 1 });
+export const BLANK_ANCHOR = (kind = 'carry') => (
+  kind === 'hook' ? { ox: 0, oy: 0, oz: -.62, pitch: 6, yaw: 0, roll: 0 }
+    : kind === 'lie' ? { ox: 0, oy: 0, oz: 0, pitch: 0, yaw: 0, roll: 0 }
+      : { ox: 0, oy: 1.35, oz: -.35, pitch: 78, yaw: 0, roll: 0 });
+export const AUTO_FP = (h = 2.4) => ({
+  x: 0, y: -(h * .86), z: .22, pitch: 0, yaw: 0, roll: 0,
+  scale: 1, spread: 1, bob: 1, sway: 1, punch: 1,
+});
 export const BLANK_OVERRIDE = () => ({
   yaw: 0, pitch: 0, roll: 0, scale: 1, ox: 0, oy: 0, oz: 0,
   ground: true, shadow: true, tint: '',
-  clips: {}, poses: {}, fp: BLANK_FP(), carry: BLANK_CARRY(),
+  clips: {}, poses: {}, fp: null, carry: null, hook: null, lie: null,
 });
+
+const deg = d => d * Math.PI / 180;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -50,8 +59,23 @@ function loadScript(src) {
     document.head.appendChild(s);
   });
 }
-const deg = d => d * Math.PI / 180;
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/** Единая математика якорей для игры и для превью ателье. */
+export function anchorPlacement(kind, baseYaw, a, hangY = 2.74, lieY = .34) {
+  const s = Math.sin(baseYaw), c = Math.cos(baseYaw);
+  if (kind === 'carry') {
+    return {
+      x: a.ox * c + a.oz * s, y: a.oy, z: -a.ox * s + a.oz * c,
+      rx: deg(a.pitch), ry: baseYaw + Math.PI + deg(a.yaw), rz: deg(a.roll),
+    };
+  }
+  if (kind === 'hook') {
+    return { x: a.ox, y: hangY + a.oy, z: a.oz,
+      rx: deg(a.pitch), ry: Math.PI + deg(a.yaw), rz: deg(a.roll) };
+  }
+  return { x: a.ox, y: lieY + a.oy, z: a.oz,
+    rx: deg(a.pitch) + .1, ry: baseYaw + Math.PI + deg(a.yaw), rz: Math.PI / 2 * .94 + deg(a.roll) };
+}
 
 export const assets = {
   manifest: null, protos: {}, textures: new Map(), fallbacks: new Map(), status: {},
@@ -68,59 +92,81 @@ export const assets = {
     return [...set].sort();
   },
 
+  raw(entity) { return this.overrides[entity] || {}; },
+
   override(entity) {
-    const o = Object.assign(BLANK_OVERRIDE(), this.overrides[entity] || {});
-    o.clips = Object.assign({}, (this.overrides[entity] || {}).clips || {});
-    o.poses = Object.assign({}, (this.overrides[entity] || {}).poses || {});
-    o.fp = Object.assign(BLANK_FP(), (this.overrides[entity] || {}).fp || {});
-    o.carry = Object.assign(BLANK_CARRY(), (this.overrides[entity] || {}).carry || {});
-    return o;
+    const r = this.raw(entity);
+    return {
+      yaw: r.yaw || 0, pitch: r.pitch || 0, roll: r.roll || 0, scale: r.scale == null ? 1 : r.scale,
+      ox: r.ox || 0, oy: r.oy || 0, oz: r.oz || 0,
+      ground: r.ground !== false, shadow: r.shadow !== false, tint: r.tint || '',
+      clips: Object.assign({}, r.clips || {}),
+      poses: Object.assign({}, r.poses || {}),
+      fp: r.fp ? Object.assign({}, r.fp) : null,
+      carry: Object.assign(BLANK_ANCHOR('carry'), r.carry || {}),
+      hook: Object.assign(BLANK_ANCHOR('hook'), r.hook || {}),
+      lie: Object.assign(BLANK_ANCHOR('lie'), r.lie || {}),
+    };
   },
 
+  height(entity) {
+    const proto = this.protos[entity];
+    const cfg = (proto && proto.config) || (this.manifest && this.manifest.entities[entity] || {}).config || {};
+    return cfg.height || DEFAULT_HEIGHT[entity] || 1.8;
+  },
+
+  fp(entity) { return Object.assign(AUTO_FP(this.height(entity)), this.raw(entity).fp || {}); },
+  anchor(entity, kind) { return Object.assign(BLANK_ANCHOR(kind), this.raw(entity)[kind] || {}); },
+  carry(entity) { return this.anchor(entity, 'carry'); },
   pose(entity, state) {
-    const p = ((this.overrides[entity] || {}).poses || {})[state];
+    const p = (this.raw(entity).poses || {})[state];
     return p ? Object.assign(BLANK_POSE(), p) : null;
   },
-
-  fp(entity) { return this.override(entity).fp; },
-  carry(entity) { return this.override(entity).carry; },
-
   clipNames(entity) {
     const proto = this.protos[entity];
     if (!proto) return [];
     return [...proto.clips.keys()].filter(k => k.startsWith('name:')).map(k => k.slice(5));
   },
 
-  setOverride(entity, data) {
-    const o = Object.assign(BLANK_OVERRIDE(), data || {});
-    o.clips = Object.assign({}, data && data.clips || {});
-    o.poses = Object.assign({}, data && data.poses || {});
-    o.fp = Object.assign(BLANK_FP(), data && data.fp || {});
-    o.carry = Object.assign(BLANK_CARRY(), data && data.carry || {});
-    for (const k of Object.keys(o.poses)) {
+  setOverride(entity, o) {
+    const out = {
+      yaw: o.yaw || 0, pitch: o.pitch || 0, roll: o.roll || 0,
+      scale: o.scale == null ? 1 : o.scale,
+      ox: o.ox || 0, oy: o.oy || 0, oz: o.oz || 0,
+      ground: o.ground !== false, shadow: o.shadow !== false, tint: o.tint || '',
+    };
+    if (o.clips && Object.keys(o.clips).length) out.clips = Object.assign({}, o.clips);
+    const poses = {};
+    for (const k of Object.keys(o.poses || {})) {
       const p = o.poses[k];
-      if (!p || (Math.abs(p.ox) < 1e-6 && Math.abs(p.oy) < 1e-6 && Math.abs(p.oz) < 1e-6
-        && Math.abs(p.pitch) < 1e-6 && Math.abs(p.yaw) < 1e-6 && Math.abs(p.roll) < 1e-6
-        && Math.abs(p.scale - 1) < 1e-6)) delete o.poses[k];
+      const b = BLANK_POSE();
+      if (p && !Object.keys(b).every(x => Math.abs((p[x] || 0) - b[x]) < 1e-6)) poses[k] = p;
     }
-    const b = BLANK_OVERRIDE();
-    const same = ['yaw', 'pitch', 'roll', 'scale', 'ox', 'oy', 'oz', 'ground', 'shadow', 'tint']
-      .every(k => o[k] === b[k])
-      && !Object.keys(o.clips).length && !Object.keys(o.poses).length
-      && JSON.stringify(o.fp) === JSON.stringify(b.fp)
-      && JSON.stringify(o.carry) === JSON.stringify(b.carry);
-    if (same) delete this.overrides[entity];
-    else this.overrides[entity] = o;
+    if (Object.keys(poses).length) out.poses = poses;
+    if (o.fp) {
+      const auto = AUTO_FP(this.height(entity));
+      if (!Object.keys(auto).every(k => Math.abs((o.fp[k] || 0) - auto[k]) < 1e-4)) out.fp = Object.assign({}, o.fp);
+    }
+    for (const kind of ['carry', 'hook', 'lie']) {
+      if (!o[kind]) continue;
+      const b = BLANK_ANCHOR(kind);
+      if (!Object.keys(b).every(k => Math.abs((o[kind][k] || 0) - b[k]) < 1e-4)) out[kind] = Object.assign({}, o[kind]);
+    }
+    const plain = (out.yaw === 0 && out.pitch === 0 && out.roll === 0 && out.scale === 1
+      && out.ox === 0 && out.oy === 0 && out.oz === 0 && out.ground && out.shadow && !out.tint
+      && !out.clips && !out.poses && !out.fp && !out.carry && !out.hook && !out.lie);
+    if (plain) delete this.overrides[entity];
+    else this.overrides[entity] = out;
     this.revision++;
-    return o;
+    return out;
   },
 
   async pushOverride(entity, data) {
-    if (!this.adminToken) throw new Error('нужен вход в админку');
+    if (!this.adminToken) throw new Error('нужен вход в панель');
     const r = await fetch('/api/assets/override', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Morok-Admin': this.adminToken },
-      body: JSON.stringify({ entity, data: data || this.override(entity) }),
+      body: JSON.stringify({ entity, data: data || this.raw(entity) }),
     });
     const j = await r.json();
     if (j.error) throw new Error(j.error);
@@ -378,7 +424,6 @@ export const assets = {
     this.applyPose(wrap, entity, u.poseState);
   },
 
-  /** Дешёвая поправка поверх рассчитанного рест-трансформа. */
   applyPose(wrap, entity, state) {
     const u = wrap.userData;
     if (!u.raw || !u.rest) return;
@@ -408,6 +453,10 @@ export const assets = {
     raw.traverse(n => {
       if (!n.isMesh) return;
       if (n.material) n.material = Array.isArray(n.material) ? n.material.map(m => m.clone()) : n.material.clone();
+      // Скелетная анимация выходит за границы bind-позы — иначе части тела
+      // исчезают при определённых углах камеры.
+      if (o.noCull || n.isSkinnedMesh || (n.geometry && n.geometry.morphAttributes
+        && Object.keys(n.geometry.morphAttributes).length)) n.frustumCulled = false;
     });
     raw.updateMatrixWorld(true);
     const wrap = new THREE.Group();
@@ -439,10 +488,7 @@ export const assets = {
         let clip = null, src = '';
         const forced = ov.clips[state];
         if (forced && byName.has(forced)) { clip = byName.get(forced); src = forced; }
-        else if (clips.has(state) && !String(state).startsWith('name:')) {
-          clip = clips.get(state);
-          src = clip.name;
-        }
+        else if (clips.has(state)) { clip = clips.get(state); src = clip.name; }
         if (!clip) continue;
         const act = mixer.clipAction(clip);
         const loop = (cfg.loop && cfg.loop[state] === false) || ONESHOT.has(state);
@@ -483,7 +529,6 @@ export const assets = {
         }
         start(key, fade == null ? .16 : fade);
       };
-      /** Жёсткое переключение: гасим все клипы, играет ровно один. */
       const solo = (state) => {
         requested = state;
         const key = resolve(state);

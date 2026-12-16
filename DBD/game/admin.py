@@ -1,6 +1,17 @@
 # game/admin.py
-"""Админка: владелец в открытом виде, пользователи с правами, реестр подключений,
-баны, кик и закрытие комнат."""
+"""Панель управления МОРОКом.
+
+Учётные данные владельца лежат здесь открытым текстом — правьте под себя.
+Вход: Ctrl+Shift+A (или ?admin=1). Права выдаются пользователям из панели.
+
+  view   — видеть подключения, комнаты, журнал
+  models — править трансформы, позы и вид от первого лица
+  maps   — управлять файлами карт
+  users  — создавать пользователей и менять права
+  bans   — банить и разбанивать IP
+  kick   — отключать игроков и закрывать комнаты
+  dev    — песочница: noclip, god, телепорты, управление миром
+"""
 import asyncio
 import hashlib
 import hmac
@@ -22,9 +33,12 @@ ADMIN_PASSWORD = 'QwErTyUiOp645725'
 SESSION_TTL = 12 * 3600
 DATA_DIR = Path(settings.BASE_DIR) / 'serverdata'
 DATA_FILE = DATA_DIR / 'admin.json'
-PERMS = ('view', 'models', 'maps', 'users', 'bans', 'kick')
-PERM_LABEL = {'view': 'Наблюдение', 'models': 'Модели', 'maps': 'Карты',
-              'users': 'Пользователи', 'bans': 'Баны', 'kick': 'Отключение и комнаты'}
+PERMS = ('view', 'models', 'maps', 'users', 'bans', 'kick', 'dev')
+PERM_LABEL = {
+    'view': 'Наблюдение', 'models': 'Модели', 'maps': 'Карты',
+    'users': 'Пользователи', 'bans': 'Баны', 'kick': 'Отключение и комнаты',
+    'dev': 'Песочница',
+}
 LOGIN_RE = re.compile(r'^[A-Za-z0-9_.\-]{3,24}$')
 
 _sessions = {}
@@ -49,7 +63,7 @@ def _load():
 
 def _save(data):
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    data['log'] = data['log'][-400:]
+    data['log'] = data['log'][-500:]
     DATA_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), 'utf-8')
 
 
@@ -217,7 +231,7 @@ def can(token, perm):
 def require(token, perm):
     p = whoami(token)
     if not p:
-        return None, 'Нужен вход в админку'
+        return None, 'Нужен вход в панель'
     if not (p['root'] or p['perms'].get(perm)):
         return None, f'Нет права «{PERM_LABEL.get(perm, perm)}»'
     return p, None
@@ -344,7 +358,7 @@ async def kick(token, cid, reason):
     from channels.layers import get_channel_layer
     layer = get_channel_layer()
     try:
-        await layer.send(cid, {'type': 'admin_kick', 'reason': (reason or 'отключён админом')[:120]})
+        await layer.send(cid, {'type': 'admin_kick', 'reason': (reason or 'отключён оператором')[:120]})
     except Exception:
         return None, 'Не удалось отправить команду'
     log_event('kick', f'Отключён {c.get("nick") or "?"} ({c["ip"]})', p['login'])
@@ -356,7 +370,7 @@ async def close_room(token, rid, reason):
     if err:
         return None, err
     from .engine import engine
-    ok = await engine.close_room(rid, (reason or 'комната закрыта админом')[:120])
+    ok = await engine.close_room(rid, (reason or 'комната закрыта оператором')[:120])
     if not ok:
         return None, 'Комната не найдена'
     log_event('rooms', f'Закрыта комната «{rid}»', p['login'])
@@ -370,6 +384,7 @@ def rooms_view():
         out.append({
             'id': rid, 'phase': r.phase, 'map': r.world.get('name'),
             'difficulty': r.difficulty, 'tick': r.tick,
+            'frozen': r.frozen, 'world_speed': r.world_speed, 'gen_speed': r.gen_speed,
             'connected': sum(1 for a in r.actors.values() if a.chan),
             'people': [{'nick': a.nick, 'slot': a.slot, 'team': a.team,
                         'host': a.id == r.host, 'killer': a.id == r.killer,
@@ -392,6 +407,6 @@ def state(token):
             {'id': u['id'], 'login': u['login'], 'root': False, 'perms': u['perms'],
              'created': u.get('created', 0), 'last': u.get('last', 0)} for u in data['users']],
         'bans': data['bans'], 'connections': conn_list(), 'rooms': rooms_view(),
-        'log': list(reversed(data['log'][-120:])),
+        'log': list(reversed(data['log'][-160:])),
         'server': {'time': _now(), 'sessions': len(_sessions)},
     }, None

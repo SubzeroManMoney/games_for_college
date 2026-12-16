@@ -1,9 +1,8 @@
 # game/assets.py
-"""Сканер папок с моделями и хранение браузерных трансформов.
+"""Сканер папок с моделями и хранилище браузерных правок.
 
-overrides.json теперь хранит не только поворот/размер, но и переназначение
-клипов на игровые состояния, поправки поз по состояниям, вид от первого лица
-и точку, где монстр держит выжившего.
+overrides.json хранит трансформ тела, переназначение клипов, поправки поз по
+состояниям, вид от первого лица и якоря тела: переноска, крюк, лежачее положение.
 """
 import json
 import mimetypes
@@ -91,11 +90,15 @@ def _num(v, lo, hi, default=0.):
 
 
 def blank_fp():
-    return {'x': 0., 'y': -.55, 'z': -.9, 'pitch': 0., 'yaw': 0., 'roll': 0.,
-            'scale': 1., 'spread': 1., 'bob': 1., 'sway': 1.}
+    return {'x': 0., 'y': -2.06, 'z': .22, 'pitch': 0., 'yaw': 0., 'roll': 0.,
+            'scale': 1., 'spread': 1., 'bob': 1., 'sway': 1., 'punch': 1.}
 
 
-def blank_carry():
+def blank_anchor(kind='carry'):
+    if kind == 'hook':
+        return {'ox': 0., 'oy': 0., 'oz': -.62, 'pitch': 6., 'yaw': 0., 'roll': 0.}
+    if kind == 'lie':
+        return {'ox': 0., 'oy': 0., 'oz': 0., 'pitch': 0., 'yaw': 0., 'roll': 0.}
     return {'ox': 0., 'oy': 1.35, 'oz': -.35, 'pitch': 78., 'yaw': 0., 'roll': 0.}
 
 
@@ -114,6 +117,19 @@ def _pose(raw):
          'roll': round(_num(raw.get('roll'), -180, 180, 0.), 2),
          'scale': round(_num(raw.get('scale', 1), .2, 3, 1.), 3)}
     return None if p == blank_pose() else p
+
+
+def _anchor(raw, kind):
+    if not isinstance(raw, dict):
+        return None
+    b = blank_anchor(kind)
+    a = {'ox': round(_num(raw.get('ox', b['ox']), -4, 4, b['ox']), 3),
+         'oy': round(_num(raw.get('oy', b['oy']), -4, 5, b['oy']), 3),
+         'oz': round(_num(raw.get('oz', b['oz']), -4, 4, b['oz']), 3),
+         'pitch': round(_num(raw.get('pitch', b['pitch']), -180, 180, b['pitch']), 2),
+         'yaw': round(_num(raw.get('yaw', b['yaw']), -180, 180, b['yaw']), 2),
+         'roll': round(_num(raw.get('roll', b['roll']), -180, 180, b['roll']), 2)}
+    return None if a == b else a
 
 
 def clean_override(raw):
@@ -148,28 +164,24 @@ def clean_override(raw):
         out['poses'] = poses
     fp_raw = raw.get('fp')
     if isinstance(fp_raw, dict):
-        fp = {'x': round(_num(fp_raw.get('x'), -4, 4, 0.), 3),
-              'y': round(_num(fp_raw.get('y', -.55), -6, 4, -.55), 3),
-              'z': round(_num(fp_raw.get('z', -.9), -6, 2, -.9), 3),
+        b = blank_fp()
+        fp = {'x': round(_num(fp_raw.get('x', b['x']), -4, 4, b['x']), 3),
+              'y': round(_num(fp_raw.get('y', b['y']), -8, 4, b['y']), 3),
+              'z': round(_num(fp_raw.get('z', b['z']), -4, 4, b['z']), 3),
               'pitch': round(_num(fp_raw.get('pitch'), -180, 180, 0.), 2),
               'yaw': round(_num(fp_raw.get('yaw'), -180, 180, 0.), 2),
               'roll': round(_num(fp_raw.get('roll'), -180, 180, 0.), 2),
               'scale': round(_num(fp_raw.get('scale', 1), .05, 6, 1.), 3),
               'spread': round(_num(fp_raw.get('spread', 1), 0, 3, 1.), 3),
               'bob': round(_num(fp_raw.get('bob', 1), 0, 3, 1.), 3),
-              'sway': round(_num(fp_raw.get('sway', 1), 0, 3, 1.), 3)}
-        if fp != blank_fp():
+              'sway': round(_num(fp_raw.get('sway', 1), 0, 3, 1.), 3),
+              'punch': round(_num(fp_raw.get('punch', 1), 0, 3, 1.), 3)}
+        if fp != b:
             out['fp'] = fp
-    carry_raw = raw.get('carry')
-    if isinstance(carry_raw, dict):
-        carry = {'ox': round(_num(carry_raw.get('ox'), -4, 4, 0.), 3),
-                 'oy': round(_num(carry_raw.get('oy', 1.35), -2, 5, 1.35), 3),
-                 'oz': round(_num(carry_raw.get('oz', -.35), -4, 4, -.35), 3),
-                 'pitch': round(_num(carry_raw.get('pitch', 78), -180, 180, 78.), 2),
-                 'yaw': round(_num(carry_raw.get('yaw'), -180, 180, 0.), 2),
-                 'roll': round(_num(carry_raw.get('roll'), -180, 180, 0.), 2)}
-        if carry != blank_carry():
-            out['carry'] = carry
+    for kind in ('carry', 'hook', 'lie'):
+        a = _anchor(raw.get(kind), kind)
+        if a:
+            out[kind] = a
     return out
 
 
@@ -180,7 +192,8 @@ def is_default(o):
             and abs(o['scale'] - 1) < 1e-6 and abs(o['ox']) < 1e-6
             and abs(o['oy']) < 1e-6 and abs(o['oz']) < 1e-6
             and o['ground'] and o['shadow'] and not o['tint'])
-    return base and not o.get('clips') and not o.get('poses') and not o.get('fp') and not o.get('carry')
+    return (base and not o.get('clips') and not o.get('poses') and not o.get('fp')
+            and not o.get('carry') and not o.get('hook') and not o.get('lie'))
 
 
 def load_overrides():
@@ -287,7 +300,9 @@ def scan():
         'states': list(GAME_STATES), 'aliases': ANIM_ALIASES,
         'roots': [str(r) for r, _ in roots()],
         'overrides': load_overrides(), 'writable': write_root() is not None,
-        'defaults': {'fp': blank_fp(), 'carry': blank_carry(), 'pose': blank_pose()},
+        'defaults': {'fp': blank_fp(), 'carry': blank_anchor('carry'),
+                     'hook': blank_anchor('hook'), 'lie': blank_anchor('lie'),
+                     'pose': blank_pose()},
     }
 
 

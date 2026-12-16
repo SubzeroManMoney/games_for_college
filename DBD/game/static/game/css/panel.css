@@ -1,4 +1,15 @@
-/* game/static/game/css/panel.css — ателье, админка, замок, отладка анимаций */
+/* game/static/game/css/panel.css — ателье, песочница оператора, панель, отладка */
+
+/* ── ателье: сцена и правая колонка ───────────────────────────────────────── */
+.studioPane.transform{padding:0;overflow:hidden}
+.stLayout{display:flex;height:100%;min-height:0}
+.stViewport{flex:1;position:relative;min-width:0;
+  background:radial-gradient(ellipse at 50% 30%,#16202a,#070c10 70%)}
+#stCanvas{position:absolute;inset:0;display:block;cursor:grab;touch-action:none}
+#stCanvas:active{cursor:grabbing}
+.stVpHud{position:absolute;left:12px;bottom:12px;font-family:var(--mono);font-size:10.5px;
+  color:var(--ash);background:rgba(7,11,9,.8);border:1px solid var(--iron);border-radius:2px;
+  padding:4px 9px;pointer-events:none}
 
 .stLock{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;
   align-items:center;justify-content:center;gap:10px;text-align:center;padding:26px;
@@ -8,26 +19,54 @@
 .stLock b{font-family:var(--serif);font-size:20px;letter-spacing:8px;color:var(--blood3)}
 .stLock span{font-size:12px;line-height:1.7;color:var(--ash);max-width:340px}
 
-.stRail{width:352px}
+.stRail{width:352px;flex:none;border-left:1px solid var(--iron);padding:12px 13px 40px;
+  background:rgba(13,20,17,.82);overflow:auto;display:flex;flex-direction:column;gap:4px}
+.stRail select{min-width:auto;width:100%;padding:7px 10px;font-size:12px;font-family:var(--mono);
+  text-align:left;text-align-last:left}
+.stRail .seal{min-width:auto;width:100%;padding:9px 12px;font-size:11.5px;margin-top:4px}
+.stHint{font-size:11px;line-height:1.6;color:var(--dim);margin:2px 0 8px}
+
 .stSubTabs{display:flex;gap:4px;margin:12px 0 6px;position:sticky;top:0;z-index:3;
   padding:4px;background:rgba(9,14,11,.96);border:1px solid var(--iron);border-radius:3px}
-.stSubTabs button{flex:1;min-width:auto;padding:7px 6px;font-size:11px;letter-spacing:.4px;
+.stSubTabs button{flex:1;min-width:auto;padding:7px 5px;font-size:10.5px;letter-spacing:.3px;
   background:transparent;border:1px solid transparent;color:var(--ash)}
 .stSubTabs button:hover{background:var(--moss);border-color:var(--iron2);color:var(--bone)}
 .stSubTabs button.on{background:linear-gradient(160deg,#241a34,var(--peat));border-color:var(--hex);color:var(--bone2)}
 .stSubTabs button.on::after{content:'';display:block;height:2px;margin-top:4px;border-radius:2px;
   background:linear-gradient(90deg,var(--hex),var(--lantern))}
-#stSubTransform[hidden],#stSubAnim[hidden],#stSubFp[hidden],#stSubCarry[hidden]{display:none}
-.stHint{font-size:11px;line-height:1.6;color:var(--dim);margin:2px 0 8px}
+#stSubTransform[hidden],#stSubAnim[hidden],#stSubFp[hidden],#stSubAnchor[hidden]{display:none}
+
+.stBtnRow{display:flex;gap:4px;margin-top:4px}
+.stBtnRow .chip{flex:1;min-width:auto;padding:6px 8px;font-size:10.5px}
 .stBtnRow.wrap{flex-wrap:wrap}
-.stBtnRow.wrap button{flex:1 1 46%}
+.stBtnRow.wrap button{flex:1 1 46%;min-width:auto;padding:6px 8px;font-size:10.5px;
+  background:var(--peat);border:1px solid var(--iron2);color:var(--ash)}
+.stBtnRow.wrap button:hover{color:var(--bone2);border-color:var(--lantern);background:var(--moss)}
 
 .stRow{display:flex;flex-direction:column;gap:3px;padding:6px 2px;border-bottom:1px solid rgba(38,51,44,.55)}
 .stRow>span{font-size:10px;letter-spacing:1.4px;color:var(--dim)}
 .stCtl{display:flex;align-items:center;gap:7px}
 .stCtl input[type=range]{flex:1;min-width:0;width:auto}
-.stCtl input[type=number]{min-width:0;width:66px;padding:4px 6px;font-size:11px;font-family:var(--mono);text-align:right}
-.stCtl b{font-family:var(--mono);font-size:10.5px;color:var(--lantern2);min-width:26px;text-align:right}
+.stCtl input[type=number]{min-width:0;width:66px;padding:4px 6px;font-size:11px;
+  font-family:var(--mono);text-align:right}
+.stCtl b{font-family:var(--mono);font-size:10.5px;color:var(--lantern2);min-width:30px;text-align:right}
+
+.stRail input[type=range],.sbRow input[type=range]{touch-action:none;height:24px;padding:0;
+  border:none;background:transparent;cursor:pointer}
+.stRail input[type=range]::-webkit-slider-thumb,.sbRow input[type=range]::-webkit-slider-thumb{
+  -webkit-appearance:none;appearance:none;width:18px;height:18px;border-radius:50%;
+  background:var(--lantern2);border:2px solid #0b100d;box-shadow:0 0 0 1px var(--iron3);
+  cursor:grab;margin-top:-7px}
+.stRail input[type=range]:active::-webkit-slider-thumb,.sbRow input[type=range]:active::-webkit-slider-thumb{
+  cursor:grabbing;background:var(--witch);box-shadow:0 0 0 1px var(--witch),0 0 10px rgba(143,209,79,.5)}
+.stRail input[type=range]::-webkit-slider-runnable-track,.sbRow input[type=range]::-webkit-slider-runnable-track{
+  height:5px;border-radius:3px;background:linear-gradient(90deg,var(--iron2),var(--iron3))}
+.stRail input[type=range]::-moz-range-thumb,.sbRow input[type=range]::-moz-range-thumb{
+  width:16px;height:16px;border-radius:50%;background:var(--lantern2);border:2px solid #0b100d;cursor:grab}
+.stRail input[type=range]::-moz-range-track,.sbRow input[type=range]::-moz-range-track{
+  height:5px;border-radius:3px;background:var(--iron2)}
+.stRail input:disabled,.stRail select:disabled{opacity:.4;cursor:not-allowed}
+.stRail button:disabled{opacity:.35;cursor:not-allowed}
 
 .stAnims{display:flex;flex-direction:column;gap:4px;max-height:300px;min-height:120px;overflow:auto;
   border:1px solid var(--iron);border-radius:3px;padding:6px;background:#080c0a}
@@ -53,6 +92,7 @@
 .stMapRow select{flex:1;min-width:0;padding:5px 8px;font-size:11px;font-family:var(--mono);
   text-align:left;text-align-last:left}
 .stMapRow select:disabled{opacity:.45}
+
 .stInfo{display:grid;grid-template-columns:1fr 1fr;gap:3px;font-size:10.5px;font-family:var(--mono)}
 .stInfo div{display:flex;justify-content:space-between;gap:6px;background:#080c0a;
   border:1px solid var(--iron);border-radius:2px;padding:3px 6px;color:var(--dim)}
@@ -64,22 +104,28 @@
   border:1px solid var(--iron2);color:var(--ash)}
 .stEdit:hover{color:var(--bone2);border-color:var(--hex);background:var(--moss)}
 
-.stRail input[type=range]{touch-action:none;height:24px;padding:0;border:none;background:transparent;cursor:pointer}
-.stRail input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
-  width:18px;height:18px;border-radius:50%;background:var(--lantern2);
-  border:2px solid #0b100d;box-shadow:0 0 0 1px var(--iron3);cursor:grab;margin-top:-7px}
-.stRail input[type=range]:active::-webkit-slider-thumb{cursor:grabbing;background:var(--witch);
-  box-shadow:0 0 0 1px var(--witch),0 0 10px rgba(143,209,79,.5)}
-.stRail input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:3px;
-  background:linear-gradient(90deg,var(--iron2),var(--iron3))}
-.stRail input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;
-  background:var(--lantern2);border:2px solid #0b100d;cursor:grab}
-.stRail input[type=range]::-moz-range-track{height:5px;border-radius:3px;background:var(--iron2)}
-.stRail input:disabled{opacity:.4;cursor:not-allowed}
-.stRail button:disabled{opacity:.35;cursor:not-allowed}
+/* ── песочница оператора ──────────────────────────────────────────────────── */
+#devBox{width:320px}
+.sbGroup{margin-bottom:9px;padding-bottom:7px;border-bottom:1px solid rgba(38,51,44,.7)}
+.sbGroup:last-child{border-bottom:none;margin-bottom:0}
+.sbTitle{display:block;font-family:var(--serif);font-size:9px;letter-spacing:2.4px;
+  color:var(--lantern);margin:0 0 5px 2px}
+.sbGroup button{min-width:auto;display:inline-block;width:auto;margin:0 3px 3px 0;
+  padding:6px 9px;font-size:10.5px;text-align:left;background:var(--peat);
+  border:1px solid var(--iron2);color:var(--ash);letter-spacing:.2px}
+.sbGroup button:hover{color:var(--bone2);border-color:var(--lantern);background:var(--moss)}
+.sbGroup button.hot{border-color:var(--blood);color:var(--blood3)}
+.sbGroup button.hot:hover{border-color:var(--blood2);background:rgba(143,47,42,.18)}
+.sbGroup button.act{border-color:var(--witch);color:var(--witch);background:rgba(143,209,79,.1)}
+.sbRow{display:flex;flex-direction:column;gap:3px;padding:5px 2px;margin-top:2px;
+  border-top:1px solid rgba(38,51,44,.5)}
+.sbRow>span{font-size:9.5px;letter-spacing:1.3px;color:var(--dim)}
+.sbRow select{min-width:auto;width:100%;padding:5px 8px;font-size:11px;font-family:var(--mono);
+  text-align:left;text-align-last:left}
+.sbRow .stCtl b{min-width:44px}
 
-/* отладочная плашка анимаций */
-.animTag{position:absolute;left:12px;top:80px;z-index:70;width:266px;max-width:calc(100vw - 24px);
+/* ── отладочная плашка анимаций ───────────────────────────────────────────── */
+.animTag{position:absolute;left:12px;top:80px;z-index:70;width:272px;max-width:calc(100vw - 24px);
   padding:7px 9px;background:rgba(7,11,9,.9);border:1px solid var(--iron2);
   border-left:3px solid var(--hex);border-radius:3px;pointer-events:none;
   font-family:var(--mono);font-size:10.5px;box-shadow:0 8px 26px rgba(0,0,0,.6)}
@@ -96,6 +142,7 @@
 .animRow.me .an{color:var(--lantern2)}
 .animRow.off{opacity:.42}
 
+/* ── панель болота ────────────────────────────────────────────────────────── */
 .admin{justify-content:flex-start;align-items:stretch;padding:0;gap:0;
   background:radial-gradient(ellipse at 15% 0%,rgba(138,92,196,.1),transparent 55%),
     radial-gradient(ellipse at 90% 100%,rgba(143,209,79,.06),transparent 50%),#05080a}
@@ -111,11 +158,13 @@
 
 .admLogin{flex:1;display:flex;align-items:center;justify-content:center;padding:30px}
 .admLogin[hidden]{display:none}
-.admLoginCard{width:min(360px,92vw);display:flex;flex-direction:column;gap:11px;align-items:center;
+.admLoginCard{width:min(380px,92vw);display:flex;flex-direction:column;gap:11px;align-items:center;
   padding:26px 24px;background:linear-gradient(170deg,var(--overlay),var(--peat));
   border:1px solid var(--iron2);border-radius:4px;box-shadow:0 24px 70px rgba(0,0,0,.7)}
 .admLoginCard input{width:100%;min-width:0}
 .admLoginCard .seal{width:100%;min-width:0}
+.admHint{font-size:10.5px;line-height:1.7;color:var(--dim);text-align:center}
+.admHint code{font-family:var(--mono);color:var(--lantern2)}
 .admErr{font-size:11.5px;color:var(--blood3);min-height:16px;text-align:center;line-height:1.5}
 
 .admBody{flex:1;display:flex;min-height:0}
@@ -187,32 +236,40 @@
 .admKind.auth{color:var(--moon);border-color:rgba(127,163,201,.45)}
 .admKind.users{color:var(--witch);border-color:rgba(143,209,79,.45)}
 .admKind.bans,.admKind.kick,.admKind.rooms{color:var(--blood3);border-color:rgba(196,69,63,.45)}
-.admKind.models,.admKind.maps{color:var(--hex2);border-color:rgba(138,92,196,.45)}
+.admKind.models,.admKind.maps,.admKind.dev{color:var(--hex2);border-color:rgba(138,92,196,.45)}
 .admLogText{flex:1;color:var(--bone)}
 
+/* ── полосы прокрутки в панелях ───────────────────────────────────────────── */
 .admScroll::-webkit-scrollbar,.admPanes::-webkit-scrollbar,.stAnims::-webkit-scrollbar,
-.stMap::-webkit-scrollbar,.admTabs::-webkit-scrollbar,.stRail::-webkit-scrollbar{width:10px;height:10px}
+.stMap::-webkit-scrollbar,.admTabs::-webkit-scrollbar,.stRail::-webkit-scrollbar,
+#devBox::-webkit-scrollbar{width:10px;height:10px}
 .admScroll::-webkit-scrollbar-track,.admPanes::-webkit-scrollbar-track,
 .stAnims::-webkit-scrollbar-track,.stMap::-webkit-scrollbar-track,
-.admTabs::-webkit-scrollbar-track,.stRail::-webkit-scrollbar-track{background:var(--peat);border-left:1px solid var(--iron)}
+.admTabs::-webkit-scrollbar-track,.stRail::-webkit-scrollbar-track,
+#devBox::-webkit-scrollbar-track{background:var(--peat);border-left:1px solid var(--iron)}
 .admScroll::-webkit-scrollbar-thumb,.admPanes::-webkit-scrollbar-thumb,
 .stAnims::-webkit-scrollbar-thumb,.stMap::-webkit-scrollbar-thumb,
-.admTabs::-webkit-scrollbar-thumb,.stRail::-webkit-scrollbar-thumb{
-  background:linear-gradient(180deg,var(--hex),var(--iron2));border:2px solid var(--peat);border-radius:6px}
+.admTabs::-webkit-scrollbar-thumb,.stRail::-webkit-scrollbar-thumb,
+#devBox::-webkit-scrollbar-thumb{background:linear-gradient(180deg,var(--hex),var(--iron2));
+  border:2px solid var(--peat);border-radius:6px}
 .admScroll::-webkit-scrollbar-thumb:hover,.admPanes::-webkit-scrollbar-thumb:hover,
 .stAnims::-webkit-scrollbar-thumb:hover,.stMap::-webkit-scrollbar-thumb:hover,
-.stRail::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,var(--lantern),var(--blood))}
+.stRail::-webkit-scrollbar-thumb:hover,#devBox::-webkit-scrollbar-thumb:hover{
+  background:linear-gradient(180deg,var(--lantern),var(--blood))}
 
-@media (max-width:1280px){ .stRail{width:312px} }
+@media (max-width:1280px){ .stRail{width:312px} #devBox{width:300px} }
 @media (max-width:980px){
   .admBody{flex-direction:column}
   .admTabs{width:auto;flex-direction:row;border-right:none;border-bottom:1px solid var(--iron)}
   .admPanes{padding:12px}
   .admScroll{max-height:38vh}
   .admForm input,.admForm select{flex:1 1 100%}
-  .stRail{width:auto}
+  .stLayout{flex-direction:column}
+  .stViewport{min-height:42vh}
+  .stRail{width:auto;border-left:none;border-top:1px solid var(--iron);max-height:48vh}
   .stAnims{max-height:220px}
   .stMap{max-height:240px}
   .admRoomHead .admClose{margin-left:0}
   .animTag{top:auto;bottom:150px;left:12px;width:220px;font-size:10px}
+  #devBox{width:min(300px,92vw)}
 }

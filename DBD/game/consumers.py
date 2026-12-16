@@ -91,7 +91,13 @@ class GameConsumer(AsyncWebsocketConsumer):
         elif kind == 'set_map':
             await engine.set_map(self.room, self.pid, msg.get('world'))
         elif kind == 'dev':
-            await engine.dev(self.room, self.pid, msg.get('action'))
+            token = msg.get('token')
+            prof, err = admin.require(token, 'dev')
+            if err:
+                await self.send(json.dumps({'type': 'dev_denied', 'error': err}))
+                return
+            await engine.dev(self.room, self.pid, msg.get('action'), msg.get('value'))
+            admin.log_event('dev', f'{msg.get("action")} в «{self.room}»', prof['login'])
         elif kind == 'ping':
             await engine.touch(self.room, self.pid)
             await self.send(json.dumps({'type': 'pong', 't': time.time(), 'echo': msg.get('t')}))
