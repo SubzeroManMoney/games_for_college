@@ -1,9 +1,8 @@
 # game/engine.py
 """МОРОК — серверная симуляция.
 
-Вердикты проверок приходят от клиента и принимаются как есть; действие
-резолвится в тот же тик. Мир — данные комнаты, редактор меняет его живьём.
-Песочница доступна только операторам с правом dev (проверяется в consumers).
+Наблюдатель полностью невидим. Плашка оператора доставляется вместе со снимком
+состояния, поэтому доходит до игроков независимо от транспорта групповой рассылки.
 """
 import asyncio
 import copy
@@ -13,6 +12,8 @@ import time
 import traceback
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
+
+from .assets import load_roster
 
 TAU = math.pi * 2
 EDGE = 1.6
@@ -82,11 +83,6 @@ DEFAULT_WORLD = {
     'props': [],
 }
 
-MONSTERS = {
-    'morok': {'name': 'Морок', 'power': 'veil', 'desc': 'Пелена: вход 1с, выход 3с. Гнёт пространство за собой.'},
-    'kapkan': {'name': 'Капканщик', 'power': 'traps', 'desc': 'До трёх капканов. Капкан калечит и держит.'},
-    'kolotun': {'name': 'Колотун', 'power': 'rush', 'desc': 'Налёт: валит насмерть и щепит паллеты.'},
-}
 ITEMS = {
     'aptechka': {'name': 'Аптечка', 'charges': 24.0, 'desc': 'Держите Q — лечите себя.'},
     'instrumenty': {'name': 'Инструменты', 'charges': 20.0, 'desc': 'Держите Q у генератора — ремонт быстрее.'},
@@ -99,7 +95,7 @@ DIFFICULTY = {
 }
 
 TICK = .05
-PREP = 22.
+PREP = 30.
 AFK = 30.
 ORPHAN_TTL = 12.
 OVER_TTL = 45.
@@ -174,7 +170,13 @@ class Actor:
     chan: str
     slot: int
     team: str = 'survivor'
+    survivor: str = 'scout'
     monster: str = 'morok'
+    spectator: bool = False
+    hidden: bool = False
+    possess: Optional[str] = None
+    fps: int = 0
+    rtt: int = 0
     x: float = 50.
     z: float = 50.
     yaw: float = 0.
@@ -183,6 +185,7 @@ class Actor:
     crouching: bool = False
     moving: bool = False
     speed: float = 0.
+    carry_dir: str = ''
     fixing: bool = False
     fix_id: Optional[str] = None
     mending: bool = False
@@ -324,6 +327,7 @@ class Room:
     chests: List[Chest] = field(default_factory=list)
     totems: List[Totem] = field(default_factory=list)
     hatch: Optional[dict] = None
+    notice: Optional[dict] = None
     phase: str = 'lobby'
     host: Optional[str] = None
     killer: Optional[str] = None
@@ -355,11 +359,15 @@ class Room:
     def rebuild_solids(self):
         self._solids = prop_rects(self.world)
 
+    def players(self):
+        return [a for a in self.actors.values() if not a.spectator]
+
 
 class Engine:
     def __init__(self):
         self.rooms: Dict[str, Room] = {}
         self._lock = None
+        self._notice_seq = 0
 
     def _get_lock(self):
         if self._lock is None:
@@ -374,6 +382,17 @@ class Engine:
     def _connected(self, room):
         return [a for a in room.actors.values() if a.chan]
 
+    def _effective(self, room, pid):
+        a = room.actors.get(pid)
+        if not a:
+            return None, None
+        if a.possess and a.possess in room.actors:
+            return a, room.actors[a.possess]
+        return a, a
+
+    def _holder(self, room, target_id):
+        return next((a for a in room.actors.values() if a.possess == target_id), None)
+
     def _to_lobby(self, room):
         room.phase = 'lobby'
         room.gens, room.gates, room.pallets, room.traps = [], [], [], []
@@ -385,7 +404,7 @@ class Engine:
         room.over_at = 0.
         room.frozen = False
         room.hooks_total = room.escapes_total = room.taken_total = 0
-        for a in room.actors.values():
+        for a in room.players():
             a.team, a.bp, a.locker = 'survivor', 0, -1
             a.dead = a.escaped = a.hooked = a.carried = False
             a.veil = 'off'
@@ -424,6 +443,76 @@ class Engine:
                         pass
             return True
 
+    async def announce(self, rid, text, seconds=4.):
+        """Плашка без авторства. Едет и снимком состояния, и мгновенной рассылкой."""
+        text = str(text or '')[:220]
+        if not text.strip():
+            return 0
+        try:
+            seconds = max(1., min(20., float(seconds)))
+        except (TypeError, ValueError):
+            seconds = 4.
+        async with self._get_lock():
+            self._notice_seq += 1
+            seq = self._notice_seq
+            targets = [self.rooms[rid]] if rid and rid in self.rooms else list(self.rooms.values())
+            n = 0
+            for room in targets:
+                room.notice = {'text': text, 'seconds': seconds, 'seq': seq, 'at': time.time()}
+                room.version += 1
+                n += 1
+                await self._push(room)
+        payload = {'type': 'announce', 'text': text, 'seconds': seconds, 'seq': seq}
+        for room in targets:
+            if room.layer is None:
+                continue
+            try:
+                await room.layer.group_send(room.group, {'type': 'game_announce', 'data': payload})
+            except Exception:
+                pass
+        return n
+
+    async def set_stats(self, rid, pid, fps, rtt):
+        async with self._get_lock():
+            room = self.rooms.get(rid)
+            if not room or pid not in room.actors:
+                return
+            a = room.actors[pid]
+            try:
+                a.fps = max(0, min(360, int(fps)))
+            except (TypeError, ValueError):
+                pass
+            try:
+                a.rtt = max(0, min(9999, int(rtt)))
+            except (TypeError, ValueError):
+                pass
+
+    async def possess(self, rid, pid, slot):
+        async with self._get_lock():
+            room = self.rooms.get(rid)
+            if not room or pid not in room.actors:
+                return None, 'нет подключения'
+            me = room.actors[pid]
+            if not me.spectator:
+                return None, 'вселение доступно наблюдателю'
+            if slot is None or slot == '':
+                me.possess = None
+                me.hidden = True
+                room.version += 1
+                await self._push(room)
+                return {'ok': True, 'slot': None}, None
+            tgt = next((a for a in room.players() if a.slot == slot), None)
+            if not tgt:
+                return None, 'игрок не найден'
+            other = self._holder(room, tgt.id)
+            if other and other.id != me.id:
+                return None, 'в этого игрока уже вселился оператор'
+            me.possess = tgt.id
+            me.hidden = True
+            room.version += 1
+            await self._push(room)
+            return {'ok': True, 'slot': tgt.slot, 'nick': tgt.nick}, None
+
     async def set_map(self, rid, pid, world):
         async with self._get_lock():
             room = self.rooms.get(rid)
@@ -447,20 +536,42 @@ class Engine:
                 self.rooms[rid] = room
             if room.phase == 'over':
                 self._to_lobby(room)
-            elif room.phase != 'lobby' and not self._connected(room):
+            elif room.phase != 'lobby' and not [a for a in self._connected(room) if not a.spectator]:
                 self._to_lobby(room)
             if room.phase != 'lobby':
-                return None, 'Испытание идёт. Дождитесь итога.'
-            if len(room.actors) >= MAX_P:
+                return None, 'Испытание идёт. Дождитесь итога или войдите наблюдателем.'
+            if len(room.players()) >= MAX_P:
                 return None, 'На болоте уже пятеро.'
+            roster = load_roster()
             slot = room.next_slot
             room.next_slot += 1
             item = ('aptechka', 'instrumenty', 'fonar')[slot % 3]
             a = Actor(id=pid, nick=nick, chan=chan, slot=slot, item=item,
+                      survivor=roster['survivors'][slot % len(roster['survivors'])]['id'],
                       charges=ITEMS[item]['charges'], seen=time.time())
             room.actors[pid] = a
             if room.host is None or room.host not in room.actors:
                 room.host = pid
+            room.empty_at = 0.
+            self._wake(room)
+            room.version += 1
+            await self._push(room)
+            return self._snap(room, pid), None
+
+    async def observe(self, rid, pid, nick, chan):
+        async with self._get_lock():
+            room = self.rooms.get(rid)
+            if room is None:
+                room = Room(id=rid)
+                room.rebuild_solids()
+                self.rooms[rid] = room
+            slot = room.next_slot
+            room.next_slot += 1
+            a = Actor(id=pid, nick=nick, chan=chan, slot=slot, team='spectator',
+                      spectator=True, hidden=True, reveal=True, noclip=True, god=True,
+                      inf_charges=True,
+                      x=room.world['size'] / 2, z=room.world['size'] / 2, seen=time.time())
+            room.actors[pid] = a
             room.empty_at = 0.
             self._wake(room)
             room.version += 1
@@ -475,7 +586,7 @@ class Engine:
             a = room.actors[pid]
             a.chan, a.seen = chan, time.time()
             if room.host not in room.actors:
-                room.host = pid
+                room.host = next((x.id for x in room.players()), pid)
             room.empty_at = 0.
             self._wake(room)
             room.version += 1
@@ -487,6 +598,7 @@ class Engine:
             room = self.rooms.get(rid)
             if room and pid in room.actors:
                 room.actors[pid].chan = ''
+                room.actors[pid].possess = None
                 if not self._connected(room):
                     room.empty_at = time.time()
 
@@ -501,7 +613,7 @@ class Engine:
             room = self.rooms.get(rid)
             if not room or room.host != pid or room.phase not in ('lobby', 'prep'):
                 return
-            ids = list(room.actors)
+            ids = [a.id for a in room.players()]
             if not ids:
                 return
             room.killer_pick = slot if isinstance(slot, int) and 0 <= slot < len(ids) else random.randrange(len(ids))
@@ -523,38 +635,49 @@ class Engine:
     async def pick_item(self, rid, pid, item):
         async with self._get_lock():
             room = self.rooms.get(rid)
-            if not room or pid not in room.actors or room.phase != 'prep' or item not in ITEMS:
-                return
-            a = room.actors[pid]
-            if a.team != 'survivor':
+            _, a = self._effective(room, pid) if room else (None, None)
+            if not a or room.phase != 'prep' or item not in ITEMS or a.team != 'survivor':
                 return
             a.item, a.charges = item, ITEMS[item]['charges']
             room.version += 1
             await self._push(room)
 
+    async def pick_survivor(self, rid, pid, sid):
+        async with self._get_lock():
+            room = self.rooms.get(rid)
+            _, a = self._effective(room, pid) if room else (None, None)
+            if not a or room.phase != 'prep' or a.team != 'survivor':
+                return
+            if any(s['id'] == sid for s in load_roster()['survivors']):
+                a.survivor = sid
+                room.version += 1
+                await self._push(room)
+
     async def pick_monster(self, rid, pid, monster):
         async with self._get_lock():
             room = self.rooms.get(rid)
-            if not room or pid not in room.actors or room.phase != 'prep' or monster not in MONSTERS:
+            _, a = self._effective(room, pid) if room else (None, None)
+            if not a or room.phase != 'prep' or a.team != 'killer':
                 return
-            a = room.actors[pid]
-            if a.team != 'killer':
-                return
-            a.monster = monster
-            a.veil = 'off'
-            room.version += 1
-            await self._push(room)
+            if any(k['id'] == monster for k in load_roster()['killers']):
+                a.monster = monster
+                a.veil = 'off'
+                room.version += 1
+                await self._push(room)
 
     def _roles(self, room):
-        ids = list(room.actors)
+        players = room.players()
+        if not players:
+            return
+        ids = [a.id for a in players]
         pick = room.killer_pick if room.killer_pick is not None and room.killer_pick < len(ids) else random.randrange(len(ids))
         room.killer_pick, room.killer = pick, ids[pick]
-        for pid, a in room.actors.items():
-            a.team = 'killer' if pid == room.killer else 'survivor'
+        for a in players:
+            a.team = 'killer' if a.id == room.killer else 'survivor'
 
     def _build_trial(self, room):
         W = room.world
-        n = sum(1 for a in room.actors.values() if a.team == 'survivor')
+        n = sum(1 for a in room.players() if a.team == 'survivor')
         spots = list(W['gens'])
         random.shuffle(spots)
         room.need_gens = max(1, min(n + 1, len(spots)))
@@ -573,7 +696,7 @@ class Engine:
         W = room.world
         now = time.time()
         spawns = list(W['spawn_s'])
-        for a in room.actors.values():
+        for a in room.players():
             a.hp = 2
             a.dead = a.escaped = a.hooked = a.carried = False
             a.veil = 'off'
@@ -589,6 +712,7 @@ class Engine:
             a.blind_until = a.caught_until = a.rush_until = 0.
             a.channel = None
             a.locker = -1
+            a.carry_dir = ''
             a.swinging = a.swing_ready = a.sprint_until = a.swing_slow_until = 0.
             a.veil_ready = a.trap_ready = a.rush_ready = 0.
             a.burst_until = a.tired_until = 0.
@@ -609,12 +733,12 @@ class Engine:
     async def start(self, rid, pid):
         async with self._get_lock():
             room = self.rooms.get(rid)
-            if not room or room.host != pid or room.phase != 'lobby' or len(room.actors) < 2:
+            if not room or room.host != pid or room.phase != 'lobby' or len(room.players()) < 2:
                 return
             self._roles(room)
             self._build_trial(room)
             self._place(room)
-            for a in room.actors.values():
+            for a in room.players():
                 a.bp = 0
             room.phase = 'prep'
             room.prep_end = time.time() + PREP
@@ -638,16 +762,17 @@ class Engine:
             await self._push(room)
 
     async def dev(self, rid, pid, action, value=None):
-        """Песочница. Право dev проверяется в consumers до вызова."""
         async with self._get_lock():
             room = self.rooms.get(rid)
             if not room or pid not in room.actors:
                 return
-            me = room.actors[pid]
+            _, me = self._effective(room, pid)
+            if not me:
+                return
             W = room.world
             now = time.time()
             k = room.actors.get(room.killer) if room.killer else None
-            surv = [a for a in room.actors.values() if a.team == 'survivor']
+            surv = [a for a in room.players() if a.team == 'survivor']
 
             def num(lo, hi, d):
                 try:
@@ -677,6 +802,7 @@ class Engine:
             elif action == 'down_self':
                 if me.team == 'survivor':
                     me.hp, me.dying_at, me.channel = 0, now, None
+                    me.emote, me.emote_until = 'down', now + .6
             elif action == 'hook_self':
                 if me.team == 'survivor' and W['hooks']:
                     hi = max(0, self._near_hook(room, me))
@@ -687,6 +813,7 @@ class Engine:
             elif action == 'unhook_self':
                 me.hooked, me.hook_id, me.hook_stage = False, -1, 0
                 me.hp = max(1, me.hp)
+                me.emote, me.emote_until = 'getup', now + .7
                 me.x, me.z = self._free(room, me, me.x, me.z + 1.6)
                 me.vault_seq += 1
             elif action == 'escape_self':
@@ -704,12 +831,16 @@ class Engine:
                 self._skill_spawn(me, 'gen' if me.team == 'survivor' else 'wiggle', now)
             elif action == 'stun':
                 me.stun_until = now + PAL_STUN
+                me.emote, me.emote_until = 'stun', now + PAL_STUN
             elif action == 'veil':
                 if me.team == 'killer':
                     me.veil = 'off' if me.veil != 'off' else 'on'
                     me.veil_at = now
             elif action == 'bp':
                 me.bp += int(num(0, 50000, 5000))
+            elif action == 'mori':
+                if me.team == 'killer':
+                    me.emote, me.emote_until = 'mori', now + 2.4
             elif action == 'tp_gen':
                 g = next((g for g in room.gens if not g.done), None) or (room.gens[0] if room.gens else None)
                 if g:
@@ -809,6 +940,7 @@ class Engine:
                 for a in surv:
                     a.dead = a.escaped = a.hooked = a.carried = False
                     a.hp, a.dying_at, a.channel = 2, 0., None
+                    a.emote, a.emote_until = 'getup', now + .7
                     a.x, a.z = self._free(room, a, a.x, a.z)
                     a.vault_seq += 1
                 room.taken_total = 0
@@ -816,6 +948,7 @@ class Engine:
                 for a in surv:
                     if not a.dead and not a.escaped and not a.god:
                         a.hp, a.dying_at, a.hooked, a.carried = 0, now, False, False
+                        a.emote, a.emote_until = 'down', now + .6
             elif action == 'hook_all':
                 for i, a in enumerate(surv):
                     if a.dead or a.escaped or not W['hooks']:
@@ -829,6 +962,7 @@ class Engine:
                 for a in surv:
                     if a.hooked:
                         a.hooked, a.hook_id, a.hook_stage = False, -1, 0
+                        a.emote, a.emote_until = 'getup', now + .7
                         a.x, a.z = self._free(room, a, a.x, a.z + 1.6)
                         a.vault_seq += 1
             elif action == 'kill_all':
@@ -873,17 +1007,34 @@ class Engine:
             room = self.rooms.get(rid)
             if not room or pid not in room.actors or not isinstance(inp, dict):
                 return
-            a = room.actors[pid]
-            now = time.time()
-            a.seen = now
-            if room.phase not in ('prep', 'trial'):
+            src, a = self._effective(room, pid)
+            if not a:
                 return
-            if a.dead or a.escaped or a.hooked or a.carried:
-                a.moving, a.speed = False, 0.
+            if a.id != src.id and self._holder(room, a.id) is not src:
+                return
+            if a.id == src.id and self._holder(room, a.id):
+                return
+            now = time.time()
+            src.seen = now
+            if room.phase not in ('prep', 'trial'):
                 return
             yaw = inp.get('yaw')
             if isinstance(yaw, (int, float)) and math.isfinite(yaw):
                 a.yaw = float(yaw)
+            if a.spectator:
+                dx, dz = inp.get('dx', 0), inp.get('dz', 0)
+                if not isinstance(dx, (int, float)) or not isinstance(dz, (int, float)):
+                    dx = dz = 0
+                dt = min(.2, max(0., now - a.last_input)) if a.last_input else TICK
+                a.last_input = now
+                sp = 16. * dt
+                a.x = max(.6, min(room.world['size'] - .6, a.x + max(-1., min(1., dx)) * sp))
+                a.z = max(.6, min(room.world['size'] - .6, a.z + max(-1., min(1., dz)) * sp))
+                room.version += 1
+                return
+            if a.dead or a.escaped or a.hooked or a.carried:
+                a.moving, a.speed, a.carry_dir = False, 0., ''
+                return
             if 'running' in inp:
                 a.running = bool(inp['running'])
             if 'crouching' in inp:
@@ -914,6 +1065,14 @@ class Engine:
             travelled = math.hypot(a.x - px, a.z - pz)
             a.speed = travelled / dt if dt > 1e-4 else 0.
             a.moving = a.speed > MOVE_EPS
+            a.carry_dir = ''
+            if a.moving and mag > .05:
+                fwd = dx * math.sin(a.yaw) + dz * math.cos(a.yaw)
+                side = dx * math.cos(a.yaw) - dz * math.sin(a.yaw)
+                if fwd < -.45:
+                    a.carry_dir = 'bk'
+                elif abs(side) > .55:
+                    a.carry_dir = 'l' if side < 0 else 'r'
             if a.team == 'survivor' and a.running and a.hp > 0 and a.moving and not frozen:
                 a.scratches.append((round(a.x, 2), round(a.z, 2), now))
             if a.scratches:
@@ -994,19 +1153,23 @@ class Engine:
     async def _swing(self, room, a, now, lunge):
         if now < a.swing_ready or a.veil != 'off':
             return
-        if any(s.carried and s.carrier == a.id for s in room.actors.values()):
+        carrying = any(s.carried and s.carrier == a.id for s in room.actors.values())
+        if carrying:
+            a.emote, a.emote_until = 'carry_attack', now + .5
+            a.swing_ready = now + CD_MISS
+            await self._sfx(room, 'whiff', a.x, a.z)
+            await self._push(room)
             return
         a.swinging = now + .32
         a.swing_slow_until = now + SWING_SLOW_T
         a.lunging = lunge
-        a.emote, a.emote_until = 'lunge' if lunge else 'attack', now + .45
+        reach = LUNGE_R if lunge else SWING_R
+        landed = False
         if lunge:
             tx, tz = a.x + math.sin(a.yaw) * LUNGE_DASH, a.z + math.cos(a.yaw) * LUNGE_DASH
             nx, nz = (tx, tz) if a.noclip else self._slide(room, a, tx, tz)
             a.x, a.z = max(EDGE, min(room.world['size'] - EDGE, nx)), max(EDGE, min(room.world['size'] - EDGE, nz))
             a.vault_seq += 1
-        reach = LUNGE_R if lunge else SWING_R
-        landed = False
         for pid, s in room.actors.items():
             if pid == a.id or s.team != 'survivor':
                 continue
@@ -1024,6 +1187,8 @@ class Engine:
             await self._sfx(room, 'cry', s.x, s.z)
             await self._sfx(room, 'hit' if s.hp else 'down', s.x, s.z)
             break
+        a.emote = ('lunge' if lunge else 'attack') if landed else 'attack_miss'
+        a.emote_until = now + (.5 if landed else .62)
         a.swing_ready = now + (CD_HIT if landed else CD_MISS)
         if not landed:
             await self._sfx(room, 'whiff', a.x, a.z)
@@ -1045,15 +1210,15 @@ class Engine:
         s.emote, s.emote_until = 'hit' if s.hp else 'down', now + .6
 
     async def _power(self, room, a, now):
-        power = MONSTERS[a.monster]['power']
+        power = next((k['power'] for k in load_roster()['killers'] if k['id'] == a.monster), 'veil')
         if power == 'veil':
             if a.veil == 'off' and now >= a.veil_ready:
                 a.veil, a.veil_at = 'entering', now
-                a.emote, a.emote_until = 'power', now + VEIL_ENTER
+                a.emote, a.emote_until = 'veil_enter', now + VEIL_ENTER
                 await self._sfx(room, 'veil_on', a.x, a.z)
             elif a.veil in ('on', 'entering'):
                 a.veil, a.veil_at = 'exiting', now
-                a.emote, a.emote_until = 'power', now + VEIL_EXIT
+                a.emote, a.emote_until = 'veil_exit', now + VEIL_EXIT
                 await self._sfx(room, 'veil_off', a.x, a.z)
         elif power == 'traps':
             if now >= a.trap_ready and len(room.traps) < TRAP_MAX:
@@ -1061,7 +1226,7 @@ class Engine:
                 room.traps.append(Trap(id=room.trap_seq, x=tx, z=tz))
                 room.trap_seq += 1
                 a.trap_ready = now + TRAP_CD
-                a.emote, a.emote_until = 'power', now + .5
+                a.emote, a.emote_until = 'drop', now + .6
                 await self._sfx(room, 'trap_set', a.x, a.z)
         elif power == 'rush':
             if now >= a.rush_ready:
@@ -1069,7 +1234,7 @@ class Engine:
                 a.rush_dir = (math.sin(a.yaw), math.cos(a.yaw))
                 a.rush_ready = now + RUSH_CD
                 a.veil = 'off'
-                a.emote, a.emote_until = 'power', now + .5
+                a.emote, a.emote_until = 'lunge', now + .6
                 await self._sfx(room, 'rush', a.x, a.z)
 
     async def _interact(self, room, a, now):
@@ -1098,12 +1263,14 @@ class Engine:
                     held.vault_seq += 1
                     a.hooks_done += 1
                     a.bp += 500
+                    a.emote, a.emote_until = 'drop', now + .7
                     room.hooks_total += 1
                     await self._sfx(room, 'hook', held.x, held.z)
                 return
             lk = self._near_locker(room, a)
             if lk:
                 lk.opened = now
+                a.emote, a.emote_until = 'locker_grab', now + .6
                 if lk.who and lk.who in room.actors:
                     s = room.actors[lk.who]
                     lk.who = None
@@ -1118,9 +1285,10 @@ class Engine:
             tr = self._near_trap(room, a)
             if tr:
                 room.traps = [t for t in room.traps if t.id != tr.id]
+                a.emote, a.emote_until = 'pickup', now + .5
                 await self._sfx(room, 'trap_take', a.x, a.z)
                 return
-            fallen = next((s for s in room.actors.values()
+            fallen = next((s for s in room.players()
                            if s.team == 'survivor' and s.hp == 0 and not s.dead and not s.hooked
                            and not s.carried and not s.escaped and s.locker < 0
                            and math.hypot(s.x - a.x, s.z - a.z) < 2.6), None)
@@ -1129,11 +1297,13 @@ class Engine:
                 fallen.fixing = fallen.mending = False
                 fallen.channel = None
                 fallen.wiggle, fallen.sk_next = 0., now + 1.5
+                a.emote, a.emote_until = 'pickup', now + .7
                 await self._sfx(room, 'lift', a.x, a.z)
                 return
             pl = self._near_pallet(room, a, 'down')
             if pl:
                 a.channel = {'kind': 'break', 'at': now, 'dur': PAL_BREAK}
+                a.emote, a.emote_until = 'break', now + PAL_BREAK
                 asyncio.create_task(self._later(room.id, a.id, 'break', pl.id, now + PAL_BREAK))
                 await self._sfx(room, 'break_start', a.x, a.z)
                 return
@@ -1146,15 +1316,17 @@ class Engine:
                 g.pct = max(0., g.pct - 5.)
                 g.regressing = True
                 a.bp += 100
+                a.emote, a.emote_until = 'damage_gen', now + .7
                 await self._sfx(room, 'kick', g.x, g.z)
             return
         if room.hatch and math.hypot(a.x - room.hatch['x'], a.z - room.hatch['z']) < 2.4:
             a.escaped, a.escape_way = True, 'hatch'
             a.bp += 5000
+            a.emote, a.emote_until = 'close_hatch', now + .8
             room.escapes_total += 1
             await self._sfx(room, 'escape', a.x, a.z)
             return
-        hooked = next((s for s in room.actors.values()
+        hooked = next((s for s in room.players()
                        if s.team == 'survivor' and s.hooked and not s.dead
                        and math.hypot(s.x - a.x, s.z - a.z) < 2.6), None)
         if hooked:
@@ -1163,6 +1335,7 @@ class Engine:
             hooked.hook_stage, hooked.struggle_fails = 0, 0
             hooked.sk_on = False
             hooked.sprint_until = now + HIT_T
+            hooked.emote, hooked.emote_until = 'getup', now + .7
             hooked.x, hooked.z = self._free(room, hooked, hooked.x, hooked.z + 1.6)
             hooked.vault_seq += 1
             a.bp += 750
@@ -1176,6 +1349,7 @@ class Engine:
         pl = self._near_pallet(room, a, 'up')
         if pl:
             pl.state = 'down'
+            a.emote, a.emote_until = 'drop', now + .5
             k = room.actors.get(room.killer) if room.killer else None
             if k and math.hypot(k.x - pl.x, k.z - pl.z) < 2.5:
                 k.stun_until = now + PAL_STUN
@@ -1200,6 +1374,7 @@ class Engine:
         ch = self._near_chest(room, a)
         if ch:
             a.channel = {'kind': 'chest', 'at': now, 'dur': CHEST_T}
+            a.emote, a.emote_until = 'pickup', now + CHEST_T
             asyncio.create_task(self._later(room.id, a.id, 'chest', ch.id, now + CHEST_T))
             return
         tt = self._near_totem(room, a)
@@ -1301,7 +1476,7 @@ class Engine:
         a.x, a.z = self._free(room, a, target[0], target[1])
         a.vault_seq += 1
         a.vault_until = now + dur
-        a.emote, a.emote_until = 'vault', now + dur + .12
+        a.emote, a.emote_until = 'vault', now + dur + .18
         a.channel = None
         await self._sfx(room, 'vault', a.x, a.z)
         if loud and room.killer:
@@ -1353,10 +1528,8 @@ class Engine:
     async def skill_verdict(self, rid, pid, result):
         async with self._get_lock():
             room = self.rooms.get(rid)
-            if not room or pid not in room.actors:
-                return
-            a = room.actors[pid]
-            if result not in ('great', 'good', 'fail') or not a.sk_on:
+            _, a = self._effective(room, pid) if room else (None, None)
+            if not a or result not in ('great', 'good', 'fail') or not a.sk_on:
                 return
             self._skill_apply(room, a, result, time.time())
             room.version += 1
@@ -1410,6 +1583,7 @@ class Engine:
         a.sk_on = False
         a.channel = None
         a.moving, a.speed = False, 0.
+        a.emote, a.emote_until = 'death', now + 1.2
         if a.locker >= 0:
             lk = next((l for l in room.lockers if l.id == a.locker), None)
             if lk:
@@ -1434,7 +1608,7 @@ class Engine:
 
     def _near_mendable(self, room, a):
         best, bd = None, 2.3
-        for s in room.actors.values():
+        for s in room.players():
             if s.id == a.id or s.team != 'survivor' or s.hp >= 2:
                 continue
             if s.dead or s.hooked or s.carried or s.escaped or s.locker >= 0:
@@ -1566,8 +1740,7 @@ class Engine:
             if lk:
                 lk.who = None
             del room.actors[pid]
-        live_people = self._connected(room)
-        if not live_people:
+        if not self._connected(room):
             if not room.empty_at:
                 room.empty_at = now
             if now - room.empty_at > ORPHAN_TTL:
@@ -1581,10 +1754,12 @@ class Engine:
             self.rooms.pop(room.id, None)
             return
         if room.host not in room.actors:
-            room.host = next(iter(room.actors))
+            room.host = next((a.id for a in room.players()), next(iter(room.actors)))
+        if room.notice and now - room.notice['at'] > room.notice['seconds'] + 4:
+            room.notice = None
         for a in room.actors.values():
             if now - a.last_input > .28:
-                a.moving, a.speed = False, 0.
+                a.moving, a.speed, a.carry_dir = False, 0., ''
             if a.veil == 'entering' and now - a.veil_at >= VEIL_ENTER:
                 a.veil, a.veil_at = 'on', now
             elif a.veil == 'exiting' and now - a.veil_at >= VEIL_EXIT:
@@ -1613,7 +1788,7 @@ class Engine:
             if k.veil == 'off':
                 close = any(s.team == 'survivor' and not s.dead and not s.escaped and not s.hooked
                             and not s.carried and s.locker < 0
-                            and math.hypot(s.x - k.x, s.z - k.z) < BL_R for s in room.actors.values())
+                            and math.hypot(s.x - k.x, s.z - k.z) < BL_R for s in room.players())
                 hauling = any(s.carried and s.carrier == k.id for s in room.actors.values())
                 k.chase = k.chase + TICK if (close and not hauling) else max(0., k.chase - TICK * 2)
             else:
@@ -1630,11 +1805,12 @@ class Engine:
                     if pl.state == 'down' and math.hypot(k.x - pl.x, k.z - pl.z) < 1.8:
                         pl.state = 'gone'
                         asyncio.create_task(self._sfx(room, 'break', pl.x, pl.z))
-                for s in room.actors.values():
+                for s in room.players():
                     if s.team == 'survivor' and not s.dead and not s.hooked and not s.carried and not s.escaped and s.locker < 0:
                         if math.hypot(s.x - k.x, s.z - k.z) < 1.8:
                             if not s.god:
                                 s.hp, s.dying_at = 0, now
+                                s.emote, s.emote_until = 'down', now + .6
                             s.sprint_until, s.channel = 0., None
                             k.rush_until = 0.
                             k.bp += 750
@@ -1642,8 +1818,9 @@ class Engine:
                             break
                 if moved < step * .4:
                     k.rush_until = 0.
+                    k.emote, k.emote_until = 'land', now + .4
         for t in list(room.traps):
-            for s in room.actors.values():
+            for s in room.players():
                 if s.team != 'survivor' or s.dead or s.hooked or s.carried or s.escaped or s.locker >= 0:
                     continue
                 if now < s.caught_until:
@@ -1661,7 +1838,7 @@ class Engine:
         for g in room.gens:
             if g.done or now < g.stall_until:
                 continue
-            crew = [a for a in room.actors.values()
+            crew = [a for a in room.players()
                     if a.team == 'survivor' and a.fixing and a.fix_id == g.id and a.hp > 0
                     and not a.dead and not a.escaped and not a.hooked and not a.carried
                     and a.locker < 0 and now >= a.caught_until]
@@ -1696,12 +1873,12 @@ class Engine:
         for a in room.actors.values():
             if a.sk_on and now - a.sk_at > SKILL_T + .45:
                 self._skill_apply(room, a, 'fail', now)
-        for patient in room.actors.values():
+        for patient in room.players():
             if patient.team != 'survivor' or patient.hp >= 2:
                 continue
             if patient.dead or patient.hooked or patient.carried or patient.escaped or patient.locker >= 0:
                 continue
-            helpers = [h for h in room.actors.values()
+            helpers = [h for h in room.players()
                        if h.id != patient.id and h.team == 'survivor' and h.mending and h.mend_id == patient.id
                        and h.hp > 0 and not h.dead and not h.hooked and not h.carried and h.locker < 0
                        and math.hypot(h.x - patient.x, h.z - patient.z) < 2.5]
@@ -1715,12 +1892,13 @@ class Engine:
                 if patient.mend_progress >= HEAL_NEED:
                     patient.hp += 1
                     patient.mend_progress = 0.
+                    patient.emote, patient.emote_until = 'getup', now + .6
                     if patient.hp == 1:
                         patient.dying_at = 0.
                     for h in helpers:
                         h.bp += 500
                     await self._sfx(room, 'mend', patient.x, patient.z)
-        for s in room.actors.values():
+        for s in room.players():
             if s.carried and s.carrier in room.actors:
                 c = room.actors[s.carrier]
                 s.x, s.z, s.yaw = c.x, c.z, c.yaw
@@ -1732,18 +1910,20 @@ class Engine:
                     s.carried, s.carrier = False, None
                     s.hp, s.wiggle, s.sk_on = 1, 0., False
                     s.sprint_until = now + HIT_T
+                    s.emote, s.emote_until = 'land', now + .5
                     s.x, s.z = self._free(room, s, s.x, s.z)
                     s.vault_seq += 1
                     c.swing_ready = now + .8
+                    c.emote, c.emote_until = 'drop', now + .5
                     s.bp += 500
                     await self._sfx(room, 'wiggle_free', s.x, s.z)
             elif s.carried:
                 s.carried, s.carrier = False, None
-        for s in room.actors.values():
+        for s in room.players():
             if s.team == 'survivor' and s.hp == 0 and not s.dead and not s.hooked and not s.carried and not s.escaped:
                 if s.dying_at and now - s.dying_at > BLEED:
                     self._take(room, s, now)
-        for s in room.actors.values():
+        for s in room.players():
             if s.hooked and not s.dead:
                 elapsed = now - s.hook_at
                 if s.hook_stage == 0:
@@ -1759,7 +1939,7 @@ class Engine:
         if done >= room.need_gens and not room.powered:
             room.powered = True
             await self._sfx(room, 'powered', W['size'] / 2, W['size'] / 2)
-        surv = [a for a in room.actors.values() if a.team == 'survivor']
+        surv = [a for a in room.players() if a.team == 'survivor']
         alive = [a for a in surv if not a.dead and not a.escaped]
         if len(alive) == 1 and room.hatch is None and len(surv) > 1 and W['hatches']:
             spot = random.choice(W['hatches'])
@@ -1769,7 +1949,7 @@ class Engine:
             for i, gate in enumerate(room.gates):
                 if gate.open:
                     continue
-                crew = [a for a in room.actors.values()
+                crew = [a for a in room.players()
                         if a.team == 'survivor' and a.gate_id == i and a.hp > 0 and not a.dead
                         and not a.hooked and not a.carried and not a.escaped and a.locker < 0]
                 if crew:
@@ -1782,7 +1962,7 @@ class Engine:
                             room.collapse_end = now + COLLAPSE
                             await self._sfx(room, 'collapse', gate.x, gate.z)
                         await self._sfx(room, 'gate_open', gate.x, gate.z)
-            for a in room.actors.values():
+            for a in room.players():
                 if a.team != 'survivor' or a.dead or a.escaped or a.hooked or a.carried or a.locker >= 0:
                     continue
                 for gate in room.gates:
@@ -1792,7 +1972,7 @@ class Engine:
                         room.escapes_total += 1
                         await self._sfx(room, 'escape', a.x, a.z)
         if room.collapse_end and now >= room.collapse_end:
-            for s in room.actors.values():
+            for s in room.players():
                 if s.team == 'survivor' and not s.dead and not s.escaped:
                     self._take(room, s, now)
             room.collapse_end = 0.
@@ -1811,72 +1991,98 @@ class Engine:
             return max(0., min(1., 1. - (now - a.veil_at) / VEIL_EXIT))
         return 0.
 
+    def _row(self, room, a, me, now, kview, allsee, lobby, roster):
+        carrying = any(s.carried and s.carrier == a.id for s in room.actors.values())
+        row = {'slot': a.slot, 'nick': a.nick, 'spectator': a.spectator,
+               'survivor': a.survivor, 'monster': a.monster,
+               'team': a.team if a.spectator else ('survivor' if lobby else a.team),
+               'me': bool(me and a.id == me.id), 'host': a.id == room.host,
+               'is_killer': False if lobby else a.id == room.killer,
+               'carrying': carrying, 'fps': a.fps, 'rtt': a.rtt,
+               'bp': a.bp, 'rank': rank_of(a.bp)}
+        if a.spectator:
+            row.update({'x': round(a.x, 2), 'z': round(a.z, 2), 'yaw': round(a.yaw, 3),
+                        'hp': 2, 'dead': False, 'escaped': False, 'hooked': False,
+                        'carried': False, 'crawling': False, 'locker': -1,
+                        'moving': False, 'speed': 0., 'veil': 'off', 'veil_k': 0.,
+                        'noclip': True, 'god': True, 'reveal': True, 'inf_charges': True,
+                        'emote': '', 'carry_dir': '', 'hooks': 0, 'vault_seq': a.vault_seq})
+            return row
+        if a.dead or a.escaped:
+            row.update({'dead': a.dead, 'escaped': a.escaped, 'way': a.escape_way,
+                        'hp': a.hp, 'hooks': a.hooks_done, 'moving': False, 'speed': 0.,
+                        'x': round(a.x, 2), 'z': round(a.z, 2), 'veil': 'off', 'veil_k': 0.,
+                        'carried': False, 'hooked': False, 'crawling': False, 'locker': -1,
+                        'carry_dir': '', 'emote': a.emote if now < a.emote_until else ''})
+            return row
+        vk = self._veil_k(a, now)
+        carrier = room.actors.get(a.carrier) if a.carrier else None
+        row.update({
+            'x': round(a.x, 2), 'z': round(a.z, 2), 'yaw': round(a.yaw, 3),
+            'hp': a.hp if a.team == 'survivor' else None,
+            'running': a.running, 'crouching': a.crouching, 'fixing': a.fixing,
+            'mending': a.mending, 'using': a.using,
+            'moving': a.moving, 'speed': round(a.speed, 2), 'carry_dir': a.carry_dir,
+            'swinging': now < a.swinging, 'lunging': a.lunging,
+            'veil': a.veil, 'veil_k': round(vk, 3), 'veiled': a.veil == 'on',
+            'stunned': now < a.stun_until, 'vaulting': now < a.vault_until,
+            'caught': now < a.caught_until, 'rushing': now < a.rush_until,
+            'hooked': a.hooked, 'stage': a.hook_stage if a.hooked else None,
+            'carried': a.carried, 'carried_by_me': bool(a.carried and me and a.carrier == me.id),
+            'carrier_slot': carrier.slot if carrier else None,
+            'carrier_monster': carrier.monster if carrier else None,
+            'crawling': a.team == 'survivor' and a.hp == 0,
+            'dead': False, 'escaped': False, 'hooks': a.hooks_done,
+            'locker': a.locker, 'vault_seq': a.vault_seq,
+            'bloodlust': round(self._bl(a), 1) if a.team == 'killer' else 0,
+            'channel': a.channel,
+            'emote': a.emote if now < a.emote_until else '',
+            'noclip': a.noclip, 'god': a.god, 'inf_charges': a.inf_charges,
+        })
+        if (kview or allsee) and a.team == 'survivor':
+            row['scratches'] = a.scratches
+        if me and a.id == me.id:
+            row['skill'] = {'on': a.sk_on, 'kind': a.sk_kind, 'at': a.sk_at, 'v': SKILL_V,
+                            'good': a.sk_good, 'great': a.sk_great, 'res': a.sk_result,
+                            'seq': a.sk_seq, 'dur': SKILL_T, 'turns': SKILL_TURNS}
+            row['mend'] = round(a.mend_progress, 1)
+            row['wiggle'] = round(a.wiggle, 1)
+            row['blinded'] = now < a.blind_until
+            row['tired'] = max(0., a.tired_until - now)
+            row['speed_mul'] = a.speed_mul
+            row['reveal'] = a.reveal
+            row['item'] = {'id': a.item, 'charges': round(a.charges, 1), 'max': ITEMS[a.item]['charges']}
+            if a.team == 'killer':
+                power = next((k['power'] for k in roster['killers'] if k['id'] == a.monster), 'veil')
+                row['power'] = {'kind': power, 'veil': a.veil,
+                                'veil_cd': max(0., a.veil_ready - now),
+                                'veil_left': (VEIL_ENTER - (now - a.veil_at)) if a.veil == 'entering'
+                                else (VEIL_EXIT - (now - a.veil_at)) if a.veil == 'exiting' else 0.,
+                                'trap_cd': max(0., a.trap_ready - now), 'traps': len(room.traps),
+                                'rush_cd': max(0., a.rush_ready - now),
+                                'swing_cd': max(0., a.swing_ready - now)}
+        return row
+
     def _snap(self, room, my_id):
         W = room.world
-        me = room.actors.get(my_id)
-        kview = bool(me and me.team == 'killer')
+        viewer = room.actors.get(my_id)
+        src, me = self._effective(room, my_id)
+        possessing = bool(viewer and viewer.possess and me and me.id != viewer.id)
+        spec = bool(me and me.spectator)
+        kview = bool(me and (me.team == 'killer' or spec))
         allsee = bool(me and me.reveal)
         lobby = room.phase == 'lobby'
         now = time.time()
         killer = room.actors.get(room.killer) if room.killer else None
+        roster = load_roster()
         people = []
+        self_row = None
         for pid, a in room.actors.items():
-            row = {'slot': a.slot, 'nick': a.nick, 'team': 'survivor' if lobby else a.team,
-                   'me': pid == my_id, 'host': pid == room.host,
-                   'is_killer': False if lobby else pid == room.killer,
-                   'bp': a.bp, 'rank': rank_of(a.bp)}
-            if a.dead or a.escaped:
-                row.update({'dead': a.dead, 'escaped': a.escaped, 'way': a.escape_way,
-                            'hp': a.hp, 'hooks': a.hooks_done, 'moving': False, 'speed': 0.,
-                            'x': round(a.x, 2), 'z': round(a.z, 2), 'veil': 'off', 'veil_k': 0.,
-                            'carried': False, 'hooked': False, 'crawling': False, 'locker': -1})
-                people.append(row)
+            row = self._row(room, a, me, now, kview, allsee, lobby, roster)
+            if me and a.id == me.id:
+                self_row = row
+            if a.spectator or a.hidden:
                 continue
-            vk = self._veil_k(a, now)
-            carrier = room.actors.get(a.carrier) if a.carrier else None
-            row.update({
-                'x': round(a.x, 2), 'z': round(a.z, 2), 'yaw': round(a.yaw, 3),
-                'hp': a.hp if a.team == 'survivor' else None,
-                'running': a.running, 'crouching': a.crouching, 'fixing': a.fixing,
-                'mending': a.mending, 'using': a.using,
-                'moving': a.moving, 'speed': round(a.speed, 2),
-                'swinging': now < a.swinging, 'lunging': a.lunging,
-                'veil': a.veil, 'veil_k': round(vk, 3), 'veiled': a.veil == 'on',
-                'stunned': now < a.stun_until, 'vaulting': now < a.vault_until,
-                'caught': now < a.caught_until, 'rushing': now < a.rush_until,
-                'hooked': a.hooked, 'stage': a.hook_stage if a.hooked else None,
-                'carried': a.carried, 'carried_by_me': bool(a.carried and a.carrier == my_id),
-                'carrier_slot': carrier.slot if carrier else None,
-                'carrier_monster': carrier.monster if carrier else None,
-                'crawling': a.team == 'survivor' and a.hp == 0,
-                'dead': False, 'escaped': False, 'hooks': a.hooks_done,
-                'monster': a.monster, 'locker': a.locker, 'vault_seq': a.vault_seq,
-                'bloodlust': round(self._bl(a), 1) if a.team == 'killer' else 0,
-                'channel': a.channel,
-                'emote': a.emote if now < a.emote_until else '',
-                'noclip': a.noclip, 'god': a.god, 'inf_charges': a.inf_charges,
-            })
-            if (kview or allsee) and a.team == 'survivor':
-                row['scratches'] = a.scratches
-            if pid == my_id:
-                row['skill'] = {'on': a.sk_on, 'kind': a.sk_kind, 'at': a.sk_at, 'v': SKILL_V,
-                                'good': a.sk_good, 'great': a.sk_great, 'res': a.sk_result,
-                                'seq': a.sk_seq, 'dur': SKILL_T, 'turns': SKILL_TURNS}
-                row['mend'] = round(a.mend_progress, 1)
-                row['wiggle'] = round(a.wiggle, 1)
-                row['blinded'] = now < a.blind_until
-                row['tired'] = max(0., a.tired_until - now)
-                row['speed_mul'] = a.speed_mul
-                row['reveal'] = a.reveal
-                row['item'] = {'id': a.item, 'charges': round(a.charges, 1), 'max': ITEMS[a.item]['charges']}
-                if a.team == 'killer':
-                    row['power'] = {'kind': MONSTERS[a.monster]['power'], 'veil': a.veil,
-                                    'veil_cd': max(0., a.veil_ready - now),
-                                    'veil_left': (VEIL_ENTER - (now - a.veil_at)) if a.veil == 'entering'
-                                    else (VEIL_EXIT - (now - a.veil_at)) if a.veil == 'exiting' else 0.,
-                                    'trap_cd': max(0., a.trap_ready - now), 'traps': len(room.traps),
-                                    'rush_cd': max(0., a.rush_ready - now),
-                                    'swing_cd': max(0., a.swing_ready - now)}
             people.append(row)
         terror = None
         if me and me.team == 'survivor' and killer and killer.veil == 'off' and not lobby:
@@ -1885,17 +2091,22 @@ class Engine:
                 terror = round(d, 1)
         lockers = []
         for l in room.lockers:
-            e = {'id': l.id, 'x': l.x, 'z': l.z, 'open': now - l.opened < 1.2, 'mine': l.who == my_id}
+            e = {'id': l.id, 'x': l.x, 'z': l.z, 'open': now - l.opened < 1.2,
+                 'mine': bool(me and l.who == me.id)}
             if (kview or allsee) and l.who and me and math.hypot(l.x - me.x, l.z - me.z) < 4.5:
                 e['breath'] = True
             lockers.append(e)
         return {
             'version': room.version, 'tick': room.tick, 'phase': room.phase, 'server_t': now,
-            'my_id': my_id, 'my_slot': me.slot if me else None,
-            'my_team': 'survivor' if lobby else (me.team if me else None),
+            'my_id': me.id if me else my_id, 'my_slot': me.slot if me else None,
+            'my_team': 'spectator' if spec else ('survivor' if lobby else (me.team if me else None)),
+            'self': self_row,
+            'notice': room.notice,
+            'possessing': possessing,
+            'operator': bool(viewer and viewer.spectator),
             'host_slot': room.actors[room.host].slot if room.host in room.actors else None,
             'killer_slot': None if lobby else (room.actors[room.killer].slot if room.killer in room.actors else None),
-            'winner': room.winner, 'difficulty': room.difficulty,
+            'winner': room.winner, 'difficulty': room.difficulty, 'roster': roster,
             'frozen': room.frozen, 'world_speed': room.world_speed, 'gen_speed': room.gen_speed,
             'prep_left': max(0., room.prep_end - now) if room.phase == 'prep' else 0.,
             'collapse_left': max(0., room.collapse_end - now) if room.collapse_end else 0.,
@@ -1919,12 +2130,12 @@ class Engine:
             'solids': room._solids, 'world': W,
             'terror': terror, 'terror_r': TERROR,
             'hang_y': HOOK_HANG_Y, 'lie_y': DOWN_LIE_Y,
-            'monsters': MONSTERS, 'items': ITEMS, 'difficulties': DIFFICULTY,
+            'items': ITEMS, 'difficulties': DIFFICULTY,
             'stats': {'time': max(0., now - room.began) if room.began else 0.,
                       'gens': sum(1 for g in room.gens if g.done), 'need': room.need_gens,
                       'hooks': room.hooks_total, 'escapes': room.escapes_total, 'taken': room.taken_total,
-                      'survivors': sum(1 for a in room.actors.values() if a.team == 'survivor')},
-            'killer_pick': room.killer_pick if (lobby and me and room.host == my_id) else None,
+                      'survivors': sum(1 for a in room.players() if a.team == 'survivor')},
+            'killer_pick': room.killer_pick if (lobby and me and room.host == me.id) else None,
         }
 
 

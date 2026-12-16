@@ -1,4 +1,7 @@
 // game/static/game/js/ui.js
+import { portraits } from './portraits.js';
+import { net } from './net.js';
+
 const $ = id => document.getElementById(id);
 const svg = inner => `<svg viewBox="0 0 24 24">${inner}</svg>`;
 
@@ -19,16 +22,15 @@ const ITEM_ART = {
   instrumenty: '<rect x="4" y="9" width="16" height="10" rx="1" fill="#d99a3c"/><path d="M8 9V6h8v3" stroke="#d99a3c" stroke-width="2" fill="none"/>',
   fonar: '<rect x="7" y="4" width="6" height="9" rx="1" fill="#7fa3c9"/><path d="M10 13l-4 7h8z" fill="#d99a3c" opacity=".85"/>',
 };
-const MON_ART = {
-  morok: '<path d="M12 3c4 3 6 6 6 10a6 6 0 01-12 0c0-4 2-7 6-10z" stroke="#c4453f" stroke-width="2" fill="none"/>',
-  kapkan: '<circle cx="12" cy="12" r="6" stroke="#d99a3c" stroke-width="2" fill="none"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke="#d99a3c" stroke-width="2"/>',
-  kolotun: '<path d="M4 18l5-12 3 6 3-6 5 12z" stroke="#e2703a" stroke-width="2" fill="none"/>',
+const POWER_LABEL = { veil: 'ПЕЛЕНА', traps: 'КАПКАНЫ', rush: 'НАЛЁТ' };
+const POWER_ART = {
+  veil: '<path d="M12 3c4 3 6 6 6 10a6 6 0 01-12 0c0-4 2-7 6-10z" stroke="#c4453f" stroke-width="2" fill="none"/>',
+  traps: '<circle cx="12" cy="12" r="6" stroke="#d99a3c" stroke-width="2" fill="none"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke="#d99a3c" stroke-width="2"/>',
+  rush: '<path d="M4 18l5-12 3 6 3-6 5 12z" stroke="#e2703a" stroke-width="2" fill="none"/>',
 };
 const HOOK_ART = '<path d="M12 3v9a4 4 0 11-4 4" stroke="#e8635a" stroke-width="2.4" fill="none" stroke-linecap="round"/><circle cx="12" cy="3" r="1.6" fill="#e8635a"/>';
 const FACE = '<circle cx="12" cy="9" r="4" fill="#b6ad9d"/><path d="M5 21c1-5 4-7 7-7s6 2 7 7" fill="#b6ad9d"/>';
 const FACE_DEAD = '<path d="M8 8l8 8M16 8l-8 8" stroke="#7b7b7b" stroke-width="2"/>';
-const ALL_STATES = ['idle', 'walk', 'run', 'crouch', 'crawl', 'attack', 'lunge', 'hit', 'down',
-  'death', 'vault', 'interact', 'repair', 'heal', 'carry', 'carried', 'hooked', 'stun', 'power'];
 
 const SANDBOX = [
   ['МИР', [
@@ -63,12 +65,15 @@ const SANDBOX = [
     { t: 'btn', a: 'skill', l: 'проверка' },
     { t: 'btn', a: 'stun', l: 'оглушить' },
     { t: 'btn', a: 'veil', l: 'пелена' },
+    { t: 'btn', a: 'mori', l: 'мори' },
     { t: 'btn', a: 'bp', l: '+5000 очков' },
     { t: 'range', a: 'speed', l: 'моя скорость', min: .25, max: 4, step: .05, unit: '×' },
   ]],
   ['ЦЕЛИ', [
     { t: 'sel', a: 'target', l: 'игрок', opts: [] },
     { t: 'btn', a: 'tp_player', l: 'к игроку', v: 'target' },
+    { t: 'btn', a: 'possess', l: 'вселиться', v: 'target', k: 'spec' },
+    { t: 'btn', a: 'unpossess', l: 'выйти из тела', k: 'spec' },
     { t: 'btn', a: 'hook_all', l: 'всех на хук' },
     { t: 'btn', a: 'unhook_all', l: 'всех с хука' },
     { t: 'btn', a: 'down_all', l: 'всех уронить' },
@@ -79,12 +84,9 @@ const SANDBOX = [
     { t: 'btn', a: 'stun_killer', l: 'оглушить монстра' },
   ]],
   ['ТЕЛЕПОРТ', [
-    { t: 'btn', a: 'tp_gen', l: 'генератор' },
-    { t: 'btn', a: 'tp_hook', l: 'хук' },
-    { t: 'btn', a: 'tp_gate', l: 'ворота' },
-    { t: 'btn', a: 'tp_pallet', l: 'паллета' },
-    { t: 'btn', a: 'tp_killer', l: 'монстр' },
-    { t: 'btn', a: 'tp_hatch', l: 'люк' },
+    { t: 'btn', a: 'tp_gen', l: 'генератор' }, { t: 'btn', a: 'tp_hook', l: 'хук' },
+    { t: 'btn', a: 'tp_gate', l: 'ворота' }, { t: 'btn', a: 'tp_pallet', l: 'паллета' },
+    { t: 'btn', a: 'tp_killer', l: 'монстр' }, { t: 'btn', a: 'tp_hatch', l: 'люк' },
   ]],
   ['РЕКВИЗИТ', [
     { t: 'btn', a: 'pallets_up', l: 'поднять все' },
@@ -128,15 +130,17 @@ function arcPath(cx, cy, r, from, to) {
 }
 
 export const ui = {
-  el: {}, sig: '', prepSig: '', mapSig: '', _sbBuilt: false, _sbLive: new Set(),
+  el: {}, sig: '', prepSig: '', mapSig: '', _sbBuilt: false, _sbLive: new Set(), _gridSig: '',
   skillOn: false, skillData: null, skillFlash: 0, skillPressed: false, skillSeq: -1,
   skillAngle: 0, skillLocal: 0, skillTurns: 2,
-  pings: [], _toastT: null, _flashT: null,
+  pings: [], _toastT: null, _flashT: null, _noticeT: null, _annT: null, _annFade: null,
 
   init() {
     const ids = ['btnSound', 'meter', 'blood', 'loadBar', 'lockCue', 'scLobby', 'scPrep', 'scPick',
       'scOver', 'scStudio', 'scSettings', 'scEditor', 'joinBox', 'roster', 'hostTools', 'diffRow',
-      'mapLine', 'prepClock', 'prepRole', 'prepChoices', 'btnSkipPrep',
+      'mapLine', 'lobbyNotice', 'announce', 'announceText',
+      'prepRoleTitle', 'prepClock', 'prepGrid', 'prepName', 'prepDesc',
+      'prepItems', 'prepCanvas', 'prepPower', 'btnSkipPrep',
       'objective', 'objText', 'objPips', 'objHex', 'objCollapse',
       'squad', 'kit', 'hookPips', 'itemSlot', 'perksSurvivor', 'perksKiller', 'statusRow',
       'action', 'chanBar', 'chanFill', 'actionKey', 'actionText', 'skill', 'skillSvg', 'skTicks',
@@ -148,7 +152,7 @@ export const ui = {
       'setLantern', 'setBeam', 'setBeamVal', 'setExposure', 'setExposureVal', 'setVeil', 'setVeilVal',
       'setFull', 'setResume', 'setLeave', 'setEditor', 'setNote',
       'paneStatus', 'paneFolders', 'paneManual', 'paneConfig', 'paneTransform',
-      'studioReload', 'studioApply', 'studioClose', 'viewTag', 'animTag'];
+      'studioReload', 'studioApply', 'studioClose', 'viewTag', 'animTag', 'specBar'];
     for (const id of ids) this.el[id] = $(id);
     let ticks = '';
     for (let i = 0; i < 36; i++) {
@@ -209,27 +213,32 @@ export const ui = {
     };
     setOut('world_speed', snap.world_speed == null ? 1 : snap.world_speed, v => (+v).toFixed(1) + '×');
     setOut('gen_speed', snap.gen_speed == null ? 1 : snap.gen_speed, v => (+v).toFixed(1) + '×');
-    setOut('speed', me.speed_mul == null ? 1 : me.speed_mul, v => (+v).toFixed(2) + '×');
+    setOut('speed', (me && me.speed_mul) == null ? 1 : me.speed_mul, v => (+v).toFixed(2) + '×');
     setOut('fog', local.fog, v => (+v).toFixed(3));
     setOut('moon', local.moon, v => (+v).toFixed(1));
-
-    const fill = (name, opts, keep) => {
+    const fill = (name, opts) => {
       const sel = body.querySelector(`[data-sel="${name}"]`);
       if (!sel) return;
       const sig = opts.map(o => o.join(':')).join('|');
       if (sel.dataset.sig === sig) return;
       sel.dataset.sig = sig;
-      const cur = keep ? sel.value : null;
+      const cur = sel.value;
       sel.innerHTML = opts.map(o => `<option value="${o[0]}">${this.esc(o[1])}</option>`).join('');
-      if (cur != null && opts.some(o => String(o[0]) === cur)) sel.value = cur;
+      if (opts.some(o => String(o[0]) === cur)) sel.value = cur;
     };
-    fill('target', snap.people.map(p => [String(p.slot), p.nick + (p.me ? ' · вы' : '')]), true);
-    fill('spectate', [['', 'нет']].concat(snap.people.filter(p => !p.me).map(p => [String(p.slot), p.nick])), true);
-    fill('prop', props.map(k => [k, k]), true);
-
-    const on = { freeze: snap.frozen, noclip: me.noclip, god: me.god, reveal: me.reveal,
-      inf_charges: me.inf_charges, animtag: local.animtag, wire: local.wire, hitbox: local.hitbox };
+    fill('target', snap.people.map(p => [String(p.slot), p.nick + (p.me ? ' · вы' : '')]));
+    fill('spectate', [['', 'нет']].concat(snap.people.filter(p => !p.me).map(p => [String(p.slot), p.nick])));
+    fill('prop', props.map(k => [k, k]));
+    const on = {
+      freeze: snap.frozen, noclip: me && me.noclip, god: me && me.god,
+      reveal: me && me.reveal, inf_charges: me && me.inf_charges,
+      animtag: local.animtag, wire: local.wire, hitbox: local.hitbox,
+    };
     body.querySelectorAll('[data-kind="toggle"]').forEach(b => b.classList.toggle('act', !!on[b.dataset.act]));
+    body.querySelectorAll('[data-kind="spec"]').forEach(b => {
+      b.hidden = !snap.operator;
+      b.classList.toggle('act', b.dataset.act === 'possess' && snap.possessing);
+    });
   },
 
   show(name) {
@@ -238,7 +247,6 @@ export const ui = {
     this.el.btnSound.hidden = !(inTrial || name === 'scPrep' || name === 'scLobby');
     this.el.objective.hidden = !inTrial;
     this.el.squad.hidden = !inTrial;
-    this.el.kit.hidden = !inTrial;
     this.el.reticle.hidden = !inTrial;
     this.el.blood.hidden = !inTrial;
     this.el.meter.hidden = !inTrial;
@@ -253,6 +261,8 @@ export const ui = {
       this.el.pings.innerHTML = '';
       this.el.devTab.hidden = true; this.el.devBox.hidden = true;
       if (this.el.animTag) this.el.animTag.hidden = true;
+      if (this.el.specBar) this.el.specBar.hidden = true;
+      this.el.kit.hidden = true;
       this.overlays({});
     }
   },
@@ -265,6 +275,34 @@ export const ui = {
     b.querySelector('span').textContent = label;
   },
 
+  notice(text) {
+    const n = this.el.lobbyNotice;
+    if (!n) return;
+    if (!text) { n.hidden = true; n.textContent = ''; return; }
+    n.hidden = false;
+    n.textContent = text;
+    if (this._noticeT) clearTimeout(this._noticeT);
+    this._noticeT = setTimeout(() => { n.hidden = true; }, 12000);
+  },
+
+  announce(text, seconds) {
+    const box = this.el.announce, line = this.el.announceText;
+    if (!box || !line) return;
+    const sec = Math.max(1, Math.min(20, +seconds || 4));
+    line.textContent = String(text || '');
+    box.hidden = false;
+    box.classList.remove('out');
+    void box.offsetWidth;
+    box.classList.add('in');
+    if (this._annT) clearTimeout(this._annT);
+    if (this._annFade) clearTimeout(this._annFade);
+    this._annT = setTimeout(() => {
+      box.classList.remove('in');
+      box.classList.add('out');
+      this._annFade = setTimeout(() => { box.hidden = true; box.classList.remove('out'); }, 420);
+    }, sec * 1000);
+  },
+
   soundState(on) {
     this.el.btnSound.textContent = on ? 'Звук: вкл' : 'Звук: выкл';
     this.el.btnSound.dataset.on = String(on);
@@ -274,7 +312,7 @@ export const ui = {
   lanternState(on) { this.el.setLantern.textContent = on ? 'вкл' : 'выкл'; this.el.setLantern.dataset.on = String(on); },
   lockState(on) {
     document.body.classList.toggle('locked', on);
-    this.el.setNote.textContent = on ? 'Мышь захвачена — осмотр активен.' : 'Мышь не захвачена.';
+    this.el.setNote.textContent = on ? 'Мышь захвачена — осмотр активен.' : 'Мышь свободна — зажмите левый Alt во время игры.';
   },
   sensState(v) { this.el.setSensVal.textContent = v.toFixed(2); },
   beamState(v) { this.el.setBeamVal.textContent = v.toFixed(1); },
@@ -282,15 +320,18 @@ export const ui = {
   veilState(v) { this.el.setVeilVal.textContent = v.toFixed(1); },
   cue(on) { this.el.lockCue.hidden = !on; },
 
-  viewState(mode, allowed, killer) {
+  viewState(mode, allowed, killer, spec) {
     if (this.el.viewTag) {
-      const show = mode !== 'auto' || !killer;
+      const show = spec || mode !== 'auto' || !killer;
       this.el.viewTag.hidden = !show;
-      this.el.viewTag.textContent = mode === 'free' ? 'СВОБОДНАЯ КАМЕРА · C'
-        : mode === 'third' ? 'ВИД ОТ 3-ГО ЛИЦА · V' : '';
+      this.el.viewTag.textContent = spec ? 'ОПЕРАТОР'
+        : mode === 'free' ? 'СВОБОДНАЯ КАМЕРА · C'
+          : mode === 'third' ? 'ВИД ОТ 3-ГО ЛИЦА · V' : '';
     }
     this.el.devView.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('act', b.dataset.view === mode));
     this.el.devView.hidden = !allowed;
+    if (this.el.specBar) this.el.specBar.hidden = !spec;
+    this.el.kit.hidden = !!spec;
   },
 
   lobby(snap) {
@@ -303,6 +344,7 @@ export const ui = {
       html += `<div class="who${p.host ? ' host' : ''}"><span>${this.esc(p.nick)}${p.me ? ' · вы' : ''}</span>`
         + `<span class="badge${picked ? ' pick' : ''}">${picked ? 'ВЫБРАН ВАМИ' : (p.host ? 'ХОСТ' : 'СТРАННИК')}</span></div>`;
     }
+    if (!snap.people.length) html += '<div class="who"><span>Пока никого</span></div>';
     r.innerHTML = html;
     this.el.hostTools.hidden = !host;
     this.el.btnStart.disabled = snap.people.length < 2;
@@ -317,46 +359,82 @@ export const ui = {
     }
   },
 
-  prep(snap, onItem, onMonster, onSkip) {
+  prepSelect(snap, h) {
+    const me = snap.self;
+    const roster = snap.roster || { survivors: [], killers: [] };
     this.el.prepClock.textContent = Math.ceil(snap.prep_left);
-    const me = snap.people.find(p => p.me);
-    if (!me) return;
-    const killer = me.team === 'killer';
-    const host = snap.host_slot === snap.my_slot;
-    this.el.btnSkipPrep.hidden = !host;
-    this.el.btnSkipPrep.onclick = () => onSkip && onSkip();
-    this.el.prepRole.innerHTML = killer
-      ? 'Ваше обличье: <b style="color:var(--blood3)">МОНСТР</b>'
-      : 'Ваша доля: <b style="color:var(--moon)">СТРАННИК</b>';
-    const sig = `${me.team}|${me.item ? me.item.id : ''}|${me.monster}|${host}`;
-    if (sig === this.prepSig) return;
-    this.prepSig = sig;
-    const box = this.el.prepChoices;
-    box.innerHTML = '';
-    const list = killer ? Object.entries(snap.monsters) : Object.entries(snap.items);
-    for (const [k, v] of list) {
-      const d = document.createElement('div');
-      const on = killer ? me.monster === k : (me.item && me.item.id === k);
-      d.className = 'choice' + (on ? ' on' : '');
-      d.innerHTML = killer
-        ? `<div class="ct">${svg(MON_ART[k])}${v.name}</div><div class="cd">${v.desc}</div>`
-        : `<div class="ct">${svg(ITEM_ART[k])}${v.name}<span class="cn">${v.charges}</span></div><div class="cd">${v.desc}</div>`;
-      d.onclick = () => killer ? onMonster(k) : onItem(k);
-      box.appendChild(d);
+    if (!me || me.spectator) {
+      this.el.prepRoleTitle.textContent = 'ОПЕРАТОР';
+      this.el.prepGrid.innerHTML = '';
+      this.el.prepName.textContent = 'Наблюдение';
+      this.el.prepDesc.textContent = '';
+      this.el.prepItems.innerHTML = '';
+      this.el.prepPower.hidden = true;
+      this.el.btnSkipPrep.hidden = !snap.operator;
+      this.el.btnSkipPrep.onclick = () => h.onSkip && h.onSkip();
+      return { entity: 'survivor', state: 'idle', tint: '' };
     }
+    const killer = me.team === 'killer';
+    const list = killer ? roster.killers : roster.survivors;
+    const cur = killer ? me.monster : me.survivor;
+    this.el.prepRoleTitle.textContent = killer ? 'УБИЙЦЫ' : 'ВЫЖИВШИЕ';
+    this.el.btnSkipPrep.hidden = snap.host_slot !== snap.my_slot;
+    this.el.btnSkipPrep.onclick = () => h.onSkip && h.onSkip();
+
+    const sig = (killer ? 'k' : 's') + '|' + list.map(c => c.id + c.model + c.name + (c.tint || '')).join(',');
+    if (this._gridSig !== sig) {
+      this._gridSig = sig;
+      this.el.prepGrid.innerHTML = list.map(c => `
+        <button class="chCard" data-id="${this.esc(c.id)}">
+          <span class="chArt"><img alt="" data-model="${this.esc(c.model)}" data-tint="${this.esc(c.tint || '')}"></span>
+          <span class="chMeta"><b>${this.esc(c.name)}</b>
+            <i>${killer ? (POWER_LABEL[c.power] || '') : 'СТРАННИК'}</i></span>
+        </button>`).join('');
+      this.el.prepGrid.querySelectorAll('[data-id]').forEach(b => b.onclick = () => {
+        if (killer) h.onKiller(b.dataset.id); else h.onSurvivor(b.dataset.id);
+      });
+      this.el.prepGrid.querySelectorAll('img[data-model]').forEach(img => {
+        portraits.attach(img, img.dataset.model, img.dataset.tint);
+      });
+    }
+    this.el.prepGrid.querySelectorAll('[data-id]').forEach(b => b.classList.toggle('on', b.dataset.id === cur));
+    const chosen = list.find(c => c.id === cur) || list[0];
+    if (chosen) {
+      this.el.prepName.textContent = chosen.name;
+      this.el.prepDesc.textContent = chosen.desc || '';
+    }
+    if (killer) {
+      this.el.prepItems.innerHTML = '';
+      this.el.prepPower.hidden = false;
+      const pw = chosen ? chosen.power : 'veil';
+      this.el.prepPower.innerHTML = `<span class="pwIcon">${svg(POWER_ART[pw] || POWER_ART.veil)}</span>
+        <span class="pwText"><b>${POWER_LABEL[pw] || 'СИЛА'}</b><i>${this.esc(chosen ? chosen.desc : '')}</i></span>`;
+    } else {
+      this.el.prepPower.hidden = true;
+      const items = Object.entries(snap.items || {});
+      const isig = items.map(([k]) => k).join(',') + '|' + (me.item ? me.item.id : '');
+      if (this.el.prepItems.dataset.sig !== isig) {
+        this.el.prepItems.dataset.sig = isig;
+        this.el.prepItems.innerHTML = items.map(([k, v]) =>
+          `<button class="itChip${me.item && me.item.id === k ? ' on' : ''}" data-item="${k}">
+            ${svg(ITEM_ART[k])}<span><b>${this.esc(v.name)}</b><i>${this.esc(v.desc)}</i></span></button>`).join('');
+        this.el.prepItems.querySelectorAll('[data-item]').forEach(b => b.onclick = () => h.onItem(b.dataset.item));
+      }
+    }
+    const entity = killer ? (chosen ? chosen.model : 'monster_morok') : (chosen ? chosen.model : 'survivor');
+    return { entity, state: 'idle', tint: chosen ? chosen.tint : '' };
   },
 
   trial(snap, fps) {
-    const me = snap.people.find(p => p.me);
+    const me = snap.self;
     if (!me) return;
-    this.el.meter.textContent = `${fps} FPS`;
-    this.el.blood.textContent = `${me.bp} · ${me.rank}`;
+    this.el.meter.textContent = `${fps} FPS · ${net.rtt || 0} мс`;
+    this.el.blood.textContent = me.spectator ? 'ОПЕРАТОР' : `${me.bp} · ${me.rank}`;
     const killer = me.team === 'killer';
     const sig = snap.people.map(p => `${p.slot}:${p.hp}:${p.hooked ? p.stage : -1}:${p.dead ? 1 : 0}:${p.escaped ? 1 : 0}:${p.carried ? 1 : 0}:${p.locker >= 0 ? 1 : 0}:${p.nick}`).join('|')
       + '#' + (me.item ? me.item.id + Math.round(me.item.charges) : me.monster + Math.round(me.power ? me.power.traps : 0))
       + '#' + snap.gens.map(g => Math.round(g.pct) + (g.done ? 'c' : '') + (g.reg ? 'r' : '') + (g.crew ? 'b' : '')).join(',')
-      + '#' + (snap.hexed ? 1 : 0) + (snap.host_slot === snap.my_slot ? 'H' : '') + me.team
-      + '#' + snap.stats.taken + '/' + snap.stats.survivors + '#' + (snap.frozen ? 'F' : '');
+      + '#' + (snap.hexed ? 1 : 0) + me.team + '#' + snap.stats.taken + '/' + snap.stats.survivors + '#' + (snap.frozen ? 'F' : '');
     if (sig !== this.sig) {
       this.sig = sig;
       let sh = '';
@@ -382,7 +460,7 @@ export const ui = {
       let ih = '<div class="slot';
       if (killer) {
         const pw = me.power || {};
-        ih += '">' + svg(MON_ART[me.monster] || MON_ART.morok) + '<span class="kk">Q</span>';
+        ih += '">' + svg(POWER_ART[pw.kind] || POWER_ART.veil) + '<span class="kk">Q</span>';
         if (pw.kind === 'traps') {
           const left = 3 - (pw.traps || 0);
           ih += `<span class="cnt">${left}</span><div class="bar"><i style="width:${left / 3 * 100}%"></i></div>`;
@@ -392,15 +470,15 @@ export const ui = {
           const pct = pw.veil === 'off' ? (pw.veil_cd > 0 ? Math.max(0, 100 - pw.veil_cd / 3 * 100) : 100) : 100;
           ih += `<div class="bar"><i style="width:${pct}%"></i></div>`;
         }
-      } else {
+        ih += '</div>';
+      } else if (me.item) {
         if (me.item.charges <= 0 && !me.inf_charges) ih += ' spent';
         ih += '">' + svg(ITEM_ART[me.item.id])
-          + `<div class="bar"><i style="width:${me.inf_charges ? 100 : me.item.charges / me.item.max * 100}%"></i></div><span class="kk">Q</span>`;
-      }
-      ih += '</div>';
+          + `<div class="bar"><i style="width:${me.inf_charges ? 100 : me.item.charges / me.item.max * 100}%"></i></div><span class="kk">Q</span></div>`;
+      } else ih += '</div>';
       this.el.itemSlot.innerHTML = ih;
       const mk = (p, dia) => `<div class="perk ${dia ? 'di' : 'sq'}">${svg(p.s)}<span class="tip"><b>${p.n}</b>${p.d}</span></div>`;
-      this.el.perksSurvivor.innerHTML = killer ? '' : PERKS_S.map(p => mk(p, false)).join('');
+      this.el.perksSurvivor.innerHTML = killer || me.spectator ? '' : PERKS_S.map(p => mk(p, false)).join('');
       this.el.perksKiller.innerHTML = killer ? PERKS_K.map(p => mk(p, true)).join('') : '';
       this.el.perksKiller.hidden = !killer;
       this.el.objPips.innerHTML = snap.gens.map(g =>
@@ -412,6 +490,7 @@ export const ui = {
     }
     let fx = '';
     if (snap.frozen) fx += '<span class="sfx nc">МИР ЗАМОРОЖЕН</span>';
+    if (snap.possessing) fx += '<span class="sfx ve">ВСЕЛЕНИЕ</span>';
     if (me.blinded) fx += '<span class="sfx bl">ОСЛЕПЛЁН</span>';
     if (me.caught) fx += '<span class="sfx ca">КАПКАН</span>';
     if (me.stunned) fx += '<span class="sfx bl">ОГЛУШЁН</span>';
@@ -435,11 +514,10 @@ export const ui = {
     const on = v => v ? '<b class="on">ВКЛ</b>' : '<span class="off">выкл</span>';
     const read = `фаза <b>${snap.phase}</b> · тик ${snap.tick} · v${snap.version} · ${fps} FPS<br>`
       + `заморозка ${on(snap.frozen)} · мир <b>${(snap.world_speed || 1).toFixed(1)}×</b> · ремонт <b>${(snap.gen_speed || 1).toFixed(1)}×</b><br>`
-      + `noclip ${on(me.noclip)} · god ${on(me.god)} · видеть всё ${on(me.reveal)}<br>`
-      + `я <b>${(me.speed_mul || 1).toFixed(2)}×</b> · xyz <b>${me.x ?? '—'}, ${me.z ?? '—'}</b><br>`
+      + `noclip ${on(me && me.noclip)} · god ${on(me && me.god)} · видеть всё ${on(me && me.reveal)}<br>`
+      + `вселение ${on(snap.possessing)} · xyz <b>${me && me.x != null ? me.x + ', ' + me.z : '—'}</b><br>`
       + `генераторы <b>${snap.gens.filter(g => g.done).length}/${snap.need_gens}</b> · ворота ${on(snap.powered)}<br>`
-      + `паллеты ↑${snap.pallets.filter(p => p.state === 'up').length} ↓${snap.pallets.filter(p => p.state === 'down').length} ✕${snap.pallets.filter(p => p.state === 'gone').length}`
-      + ` · модели <b>${(snap.props || []).length}</b><br>туман <b>${local.fog.toFixed(3)}</b> · луна <b>${local.moon.toFixed(1)}</b>`;
+      + `туман <b>${local.fog.toFixed(3)}</b> · луна <b>${local.moon.toFixed(1)}</b>`;
     if (this.el.devRead.dataset.sig !== read) { this.el.devRead.dataset.sig = read; this.el.devRead.innerHTML = read; }
   },
 
@@ -479,7 +557,7 @@ export const ui = {
     const k = this.el.actionKey;
     if (key === 'LMB') { k.className = 'keymouse'; k.textContent = ''; k.hidden = false; }
     else if (key) { k.className = 'keycap'; k.textContent = key; k.hidden = false; }
-    else { k.hidden = true; }
+    else k.hidden = true;
     if (channel) {
       this.el.chanBar.style.display = 'block';
       const p = Math.max(0, Math.min(1, (serverNow - channel.at) / channel.dur));
@@ -575,7 +653,7 @@ export const ui = {
     const t = this.el.toast;
     t.textContent = text; t.className = tone || ''; t.hidden = false;
     if (this._toastT) clearTimeout(this._toastT);
-    this._toastT = setTimeout(() => { t.hidden = true; }, 2600);
+    this._toastT = setTimeout(() => { t.hidden = true; }, 3200);
   },
   note(text, tone) {
     const d = document.createElement('div');
@@ -589,17 +667,14 @@ export const ui = {
   studio(rows, folders, aliases) {
     let h = `<p>Найдено своих моделей: <b style="color:var(--witch)">${rows.filter(r => r.custom).length}</b> из ${rows.length}.
       Остальное рисуют процедурные заглушки.</p>`;
-    h += '<table class="assetTable"><thead><tr><th>Сущность</th><th>Источник</th><th>Формат</th><th>Геометрия</th><th>Правки</th><th>Анимации</th></tr></thead><tbody>';
+    h += '<table class="assetTable"><thead><tr><th>Сущность</th><th>Источник</th><th>Формат</th><th>Геометрия</th><th>Правки</th><th>Клипы</th></tr></thead><tbody>';
     for (const r of rows) {
       const pill = r.error ? '<span class="pill err">ОШИБКА</span>'
         : r.custom ? '<span class="pill ok">СВОЯ</span>' : '<span class="pill fb">ЗАГЛУШКА</span>';
       const geo2 = r.custom ? `${r.meshes || 0} меш · ${(r.tris || 0).toLocaleString('ru')} тр.${r.skinned ? ' · скелет' : ''}` : '—';
-      const have = new Set(r.states || []);
-      const need = r.entity.startsWith('monster') || r.entity === 'survivor' ? ALL_STATES : ['idle', 'working', 'done', 'open'];
-      const clips = need.map(s => `<span class="clipTag${have.has(s) ? ' have' : ''}">${s}</span>`).join('');
       const o = r.override || {};
-      const marks = [o.fp ? 'вид' : null, o.carry ? 'переноска' : null, o.hook ? 'крюк' : null,
-        o.lie ? 'лежит' : null, o.clips ? 'клипы' : null,
+      const marks = [o.fp ? 'вид' : null, o.portrait ? 'портрет' : null, o.carry ? 'переноска' : null,
+        o.hook ? 'крюк' : null, o.lie ? 'лежит' : null, o.clips ? 'клипы' : null,
         o.poses ? 'позы ' + Object.keys(o.poses).length : null].filter(Boolean);
       const tr = marks.length ? `<span class="pill ok">${marks.join(' · ')}</span>` : '<span class="pill fb">по умолчанию</span>';
       const note = r.error ? `<div style="color:var(--blood3);font-size:11px">${this.esc(r.error)}</div>`
@@ -608,28 +683,29 @@ export const ui = {
         + `<td>${pill}<div style="font-size:11px;margin-top:3px">${this.esc(r.source || '')}</div></td>`
         + `<td>${r.format ? r.format.toUpperCase() : '—'}${r.mb ? `<div style="font-size:10px;color:var(--dim)">${r.mb} МБ</div>` : ''}</td>`
         + `<td>${geo2}</td><td>${tr}<button class="stEdit" data-edit="${this.esc(r.entity)}">править</button></td>`
-        + `<td><div class="clipList">${clips}</div></td></tr>`;
+        + `<td><div class="clipList">${(r.states || []).slice(0, 14).map(s => `<span class="clipTag have">${s}</span>`).join('') || '—'}</div></td></tr>`;
     }
     h += '</tbody></table><h3>Ключевые слова для имён анимаций</h3><div class="clipList">';
-    for (const st in (aliases || {})) h += `<span class="clipTag have">${st} ← ${(aliases[st] || []).join(', ')}</span>`;
+    for (const st in (aliases || {})) h += `<span class="clipTag have">${st} ← ${(aliases[st] || []).slice(0, 4).join(', ')}</span>`;
     h += '</div>';
     this.el.paneStatus.innerHTML = h;
     this.el.paneFolders.innerHTML = folders.map(row =>
       `<div class="folderRow"><div><code>${this.esc(row.path)}</code>`
       + `<div style="font-size:11px;color:var(--dim);margin-top:4px">URL: ${this.esc(row.url)}${row.exists ? '' : ' · папки пока нет'}</div></div>`
       + `<div class="meta">${row.exists ? `${row.files} файлов · ${row.mb} МБ` : 'нет'}</div></div>`).join('')
-      + '<p class="warn">Корневая папка <code>assets/</code> имеет приоритет. Правки пишутся в <code>assets/overrides.json</code> и требуют права «Модели».</p>';
+      + '<p class="warn">Корневая папка <code>assets/</code> имеет приоритет. Правки пишутся в <code>assets/overrides.json</code>, ростер — в <code>assets/roster.json</code>.</p>';
   },
 
   over(snap) {
-    const me = snap.people.find(p => p.me);
+    const me = snap.self;
     const won = (snap.winner === 'killer' && me && me.team === 'killer')
       || (snap.winner === 'survivors' && me && me.team === 'survivor');
-    this.el.verdict.textContent = won ? 'ВЫ ВЫШЛИ' : 'БОЛОТО ВЗЯЛО';
-    this.el.verdict.style.color = won ? 'var(--witch)' : 'var(--blood3)';
+    const spec = me && me.spectator;
+    this.el.verdict.textContent = spec ? 'ИСПЫТАНИЕ ОКОНЧЕНО' : won ? 'ВЫ ВЫШЛИ' : 'БОЛОТО ВЗЯЛО';
+    this.el.verdict.style.color = spec ? 'var(--moon)' : won ? 'var(--witch)' : 'var(--blood3)';
     this.el.verdictLine.textContent = snap.winner === 'killer'
       ? 'Монстр принёс всех в жертву. Болото сыто.' : 'Странники ушли за ворота. Болото голодно.';
-    this.el.rankLine.textContent = me ? `${me.rank} · ${me.bp} очков крови` : '';
+    this.el.rankLine.textContent = me && !spec ? `${me.rank} · ${me.bp} очков крови` : '';
     const s = snap.stats;
     const mm = Math.floor(s.time / 60), ss = Math.floor(s.time % 60);
     const total = snap.people.reduce((a, p) => a + (p.bp || 0), 0);

@@ -5,15 +5,21 @@
     "roll": 0.0,
     "scale": 0.7,
     "ox": 0.05,
-    "oy": -0.3,
+    "oy": -0.35,
     "oz": 1.65,
     "ground": true,
     "shadow": true,
-    "tint": "",
+    "tint": "#ffffff",
     "clips": {
       "walk": "Demo|QK_WalkFT",
       "carry": "Demo|QK_Carry_WalkFT",
-      "lunge": "Demo|QK_Pounce_Jump"
+      "lunge": "Demo|QK_Pounce_Jump",
+      "veil_idle": "Demo|QK_IdleHunt",
+      "veil_walk": "Demo|QK_WalkHuntFT",
+      "power_exit": "Demo|QK_Pounce_BOW",
+      "veil_run": "Demo|QK_WalkHuntFT",
+      "veil_enter": "Demo|QK_Hunt_Charge",
+      "veil_exit": "Demo|QK_Pounce_BOW"
     },
     "fp": {
       "x": 0.0,
@@ -28,11 +34,29 @@
       "sway": 1.0,
       "punch": 1.0
     },
+    "portrait": {
+      "yaw": 22.0,
+      "pitch": -17.0,
+      "dist": 6.7,
+      "fov": 12,
+      "aim": 0.62,
+      "frame": 0.295,
+      "scale": 0.55,
+      "ox": -0.02,
+      "oy": -0.06,
+      "oz": 0.0,
+      "key": 0.35,
+      "rim": 3,
+      "bg": "dark",
+      "clip": "",
+      "keyColor": "#ffe0b4",
+      "rimColor": "#c4453f"
+    },
     "carry": {
-      "ox": 0.72,
-      "oy": 2.47,
-      "oz": -0.85,
-      "pitch": -90.0,
+      "ox": 0.45,
+      "oy": 2.83,
+      "oz": -1.12,
+      "pitch": -100.0,
       "yaw": 0.0,
       "roll": 0.0
     }
@@ -48,5 +72,35 @@
     "ground": true,
     "shadow": true,
     "tint": ""
+  },
+  "survivor": {
+    "yaw": 0.0,
+    "pitch": 0.0,
+    "roll": 0.0,
+    "scale": 1.0,
+    "ox": 0.0,
+    "oy": 0.0,
+    "oz": 0.0,
+    "ground": true,
+    "shadow": true,
+    "tint": "",
+    "portrait": {
+      "yaw": -11.0,
+      "pitch": 4.0,
+      "dist": 2.5,
+      "fov": 29.0,
+      "aim": 0.92,
+      "frame": 1,
+      "scale": 1.0,
+      "ox": 0.0,
+      "oy": 0.0,
+      "oz": 0.0,
+      "key": 0.8,
+      "rim": 3,
+      "bg": "forest",
+      "clip": "",
+      "keyColor": "#ffe0b4",
+      "rimColor": "#c4453f"
+    }
   }
 }

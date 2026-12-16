@@ -1,6 +1,6 @@
 // game/static/game/js/admin.js
-// Скрытая панель: Ctrl+Shift+A. Вход, пользователи с правами, живые подключения,
-// баны, кик и закрытие комнат.
+// Панель болота: Ctrl+Alt+M или F9. Подключения, комнаты, пользователи, баны,
+// доступ к ателье и рассылка плашек в комнаты.
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const TOKEN_KEY = 'morok.admin.token';
@@ -29,18 +29,28 @@ function shortUA(ua) {
   return `${br} · ${os}`;
 }
 const PHASE_LABEL = { lobby: 'лобби', prep: 'отсчёт', trial: 'испытание', over: 'итог' };
+const PRESETS = [
+  ['Начало', 'Испытание начинается. Приготовьтесь.'],
+  ['Пауза', 'Пауза. Оставайтесь на местах.'],
+  ['Внимание', 'Внимание всем участникам.'],
+  ['Правила', 'Соблюдайте правила болота.'],
+  ['Финал', 'Испытание завершается.'],
+];
 
 export const admin = {
   el: {}, token: null, me: null, data: null, tab: 'overview',
-  open: false, timer: null, onToast: null, onAuth: null, onOpenStudio: null, onClose: null,
-  busy: false,
+  open: false, timer: null, busy: false, sending: false,
+  history: [], _bcSig: '',
+  onToast: null, onAuth: null, onOpenStudio: null, onObserve: null, onClose: null,
 
   init() {
     const ids = ['scAdmin', 'admLogin', 'admLoginName', 'admLoginPass', 'admLoginBtn', 'admLoginErr',
       'admBody', 'admWho', 'admLogout', 'admClose', 'admTabs', 'admOverview', 'admUsers',
       'admBans', 'admLog', 'admRefresh', 'admModels', 'admNewLogin', 'admNewPass', 'admNewPerms',
       'admCreate', 'admUserList', 'admBanIp', 'admBanReason', 'admBanMin', 'admBanAdd', 'admBanList',
-      'admConn', 'admRooms', 'admStat', 'admLogList', 'admModelsBtn', 'admModelsNote', 'admUserErr', 'admBanErr'];
+      'admConn', 'admRooms', 'admStat', 'admLogList', 'admModelsBtn', 'admModelsNote', 'admUserErr', 'admBanErr',
+      'admBroadcast', 'admBcRoom', 'admBcText', 'admBcSec', 'admBcSecVal', 'admBcSend', 'admBcErr',
+      'admBcPreview', 'admBcPreviewText', 'admBcCount', 'admBcHistory', 'admBcPresets', 'admBcClear'];
     for (const id of ids) this.el[id] = $(id);
     this.token = localStorage.getItem(TOKEN_KEY) || null;
     this.el.admLoginBtn.onclick = () => this.login();
@@ -54,13 +64,34 @@ export const admin = {
     this.el.admModelsBtn.onclick = () => { if (this.can('models') && this.onOpenStudio) this.onOpenStudio(); };
     this.el.admTabs.onclick = e => { const b = e.target.closest('[data-atab]'); if (b) this.setTab(b.dataset.atab); };
     this.el.admNewPerms.innerHTML = this.permBoxes('new');
+
+    this.el.admBcPresets.innerHTML = PRESETS.map(([l], i) => `<button data-bcp="${i}">${l}</button>`).join('');
+    this.el.admBcPresets.querySelectorAll('[data-bcp]').forEach(b => b.onclick = () => {
+      this.el.admBcText.value = PRESETS[+b.dataset.bcp][1];
+      this.paintBroadcast();
+      this.el.admBcText.focus();
+    });
+    this.el.admBcText.addEventListener('input', () => this.paintBroadcast());
+    this.el.admBcText.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.sendBroadcast(); }
+    });
+    this.el.admBcSec.addEventListener('input', () => this.paintBroadcast());
+    this.el.admBcRoom.addEventListener('change', () => this.paintBroadcast());
+    this.el.admBcSend.onclick = () => this.sendBroadcast();
+    this.el.admBcClear.onclick = () => {
+      this.el.admBcText.value = '';
+      this.el.admBcErr.textContent = '';
+      this.paintBroadcast();
+      this.el.admBcText.focus();
+    };
+    this.paintBroadcast();
     if (this.token) this.refresh();
   },
 
   permBoxes(prefix, perms) {
     const labels = (this.data && this.data.perm_labels) || {
       view: 'Наблюдение', models: 'Модели', maps: 'Карты',
-      users: 'Пользователи', bans: 'Баны', kick: 'Отключение и комнаты',
+      users: 'Пользователи', bans: 'Баны', kick: 'Отключение и комнаты', dev: 'Песочница',
     };
     return Object.entries(labels).map(([k, v]) =>
       `<label class="admPerm"><input type="checkbox" data-perm="${prefix}:${k}"${perms && perms[k] ? ' checked' : ''}><span>${v}</span></label>`).join('');
@@ -103,17 +134,19 @@ export const admin = {
         const need = b.dataset.need;
         b.hidden = !!need && !this.can(need);
       });
+      if (this.el.admTabs.querySelector(`[data-atab="${this.tab}"]`)?.hidden) this.setTab('overview');
     }
   },
 
   setTab(t) {
     this.tab = t;
     this.el.admTabs.querySelectorAll('[data-atab]').forEach(b => b.classList.toggle('on', b.dataset.atab === t));
-    for (const [k, id] of [['overview', 'admOverview'], ['users', 'admUsers'],
-      ['bans', 'admBans'], ['models', 'admModels'], ['log', 'admLog']]) {
+    for (const [k, id] of [['overview', 'admOverview'], ['users', 'admUsers'], ['bans', 'admBans'],
+      ['models', 'admModels'], ['broadcast', 'admBroadcast'], ['log', 'admLog']]) {
       this.el[id].hidden = k !== t;
     }
     this.paint();
+    if (t === 'broadcast') setTimeout(() => this.el.admBcText.focus(), 30);
   },
 
   startPoll() { this.stopPoll(); this.timer = setInterval(() => { if (this.open && this.me) this.refresh(); }, 2500); },
@@ -156,7 +189,7 @@ export const admin = {
       this.startPoll();
       await this.refresh();
       if (this.onAuth) this.onAuth();
-      if (this.onToast) this.onToast('Админка: вход выполнен', 'good');
+      if (this.onToast) this.onToast('Панель: вход выполнен', 'good');
     } catch (e) {
       this.el.admLoginErr.textContent = e.message;
     } finally {
@@ -171,7 +204,7 @@ export const admin = {
     localStorage.removeItem(TOKEN_KEY);
     this.stopPoll(); this.paintAuth();
     if (this.onAuth) this.onAuth();
-    if (this.onToast) this.onToast('Админка: выход', 'info');
+    if (this.onToast) this.onToast('Панель: выход', 'info');
   },
 
   async refresh(manual) {
@@ -187,6 +220,61 @@ export const admin = {
     }
   },
 
+  paintBroadcast() {
+    const rooms = (this.data && this.data.rooms) || [];
+    const sel = this.el.admBcRoom;
+    const sig = rooms.map(r => r.id + ':' + r.connected).join('|');
+    if (sel.dataset.sig !== sig) {
+      sel.dataset.sig = sig;
+      const cur = sel.value;
+      sel.innerHTML = '<option value="*">все комнаты</option>'
+        + rooms.map(r => `<option value="${esc(r.id)}">${esc(r.id)} · ${r.connected} в сети</option>`).join('');
+      if (cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
+    }
+    const text = this.el.admBcText.value.trim();
+    const sec = +this.el.admBcSec.value || 4;
+    this.el.admBcSecVal.textContent = sec + ' с';
+    this.el.admBcPreviewText.textContent = text || 'Текст плашки появится здесь';
+    this.el.admBcPreview.classList.toggle('empty', !text);
+    const target = sel.value === '*' ? rooms.length : (rooms.some(r => r.id === sel.value) ? 1 : 0);
+    const people = sel.value === '*'
+      ? rooms.reduce((a, r) => a + r.connected, 0)
+      : (rooms.find(r => r.id === sel.value)?.connected || 0);
+    this.el.admBcCount.textContent = `${target} комн. · ${people} чел.`;
+    this.el.admBcSend.disabled = !text || !this.can('dev') || this.sending;
+    this.el.admBcHistory.innerHTML = this.history.length
+      ? this.history.map(h => `<div class="bcHist">
+          <span class="bcHistRoom">${esc(h.room === '*' ? 'все' : h.room)}</span>
+          <span class="bcHistText">${esc(h.text)}</span>
+          <span class="admDim">${h.sec}с · ${ago(h.at)}</span></div>`).join('')
+      : '<div class="admEmpty">Пока ничего не отправлено.</div>';
+  },
+
+  async sendBroadcast() {
+    if (this.sending) return;
+    const text = this.el.admBcText.value.trim();
+    this.el.admBcErr.textContent = '';
+    if (!text) { this.el.admBcErr.textContent = 'Введите текст плашки'; return; }
+    if (!this.can('dev')) { this.el.admBcErr.textContent = 'Нужно право «Песочница»'; return; }
+    const room = this.el.admBcRoom.value || '*';
+    const seconds = +this.el.admBcSec.value || 4;
+    this.sending = true;
+    this.paintBroadcast();
+    try {
+      const j = await this.api('/api/admin/broadcast', { room: room === '*' ? '' : room, text, seconds });
+      this.history.unshift({ room, text, sec: seconds, at: Date.now() / 1000 });
+      this.history = this.history.slice(0, 8);
+      this.el.admBcText.value = '';
+      if (this.onToast) this.onToast(`Плашка отправлена в ${j.rooms} комн.`, 'good');
+      await this.refresh();
+    } catch (e) {
+      this.el.admBcErr.textContent = e.message;
+    } finally {
+      this.sending = false;
+      this.paintBroadcast();
+    }
+  },
+
   paint() {
     if (!this.data || !this.me) return;
     const d = this.data;
@@ -195,13 +283,16 @@ export const admin = {
       + `<div><span>Комнат</span><b>${d.rooms.length}</b></div>`
       + `<div><span>Пользователей</span><b>${d.users.length}</b></div>`
       + `<div><span>Банов</span><b>${d.bans.length}</b></div>`
-      + `<div><span>Сессий админки</span><b>${d.server.sessions}</b></div>`;
+      + `<div><span>Сессий панели</span><b>${d.server.sessions}</b></div>`;
 
     this.el.admConn.innerHTML = d.connections.length ? `
       <table class="admTable"><thead><tr>
-        <th>Игрок</th><th>Комната</th><th>IP</th><th>Имя машины</th><th>Клиент</th><th>Экран</th><th>В сети</th><th>Простой</th><th></th>
+        <th>Игрок</th><th>Комната</th><th>IP</th><th>Машина</th><th>Клиент</th><th>Экран</th>
+        <th>FPS</th><th>Пинг</th><th>В сети</th><th>Простой</th><th></th>
       </tr></thead><tbody>${d.connections.map(c => {
         const dev = c.device || {};
+        const pingCls = c.rtt > 180 ? 'bad' : c.rtt > 90 ? 'warn' : 'good';
+        const fpsCls = c.fps && c.fps < 30 ? 'bad' : c.fps && c.fps < 50 ? 'warn' : 'good';
         return `<tr>
           <td><b>${esc(c.nick || '—')}</b>${c.slot != null ? `<i class="admSub">слот ${c.slot}</i>` : ''}</td>
           <td>${esc(c.room)}</td>
@@ -209,6 +300,8 @@ export const admin = {
           <td>${esc(c.host || '—')}</td>
           <td>${esc(shortUA(c.ua))}${dev.platform ? `<i class="admSub">${esc(dev.platform)}</i>` : ''}</td>
           <td class="mono">${esc(dev.screen || '—')}${dev.lang ? `<i class="admSub">${esc(dev.lang)}${dev.tz ? ' · ' + esc(dev.tz) : ''}</i>` : ''}</td>
+          <td class="mono ${fpsCls}">${c.fps || '—'}</td>
+          <td class="mono ${pingCls}">${c.rtt ? c.rtt + ' мс' : '—'}</td>
           <td>${dur(c.online)}</td>
           <td class="${c.idle > 12 ? 'warn' : ''}">${c.idle} с</td>
           <td class="acts">
@@ -228,16 +321,30 @@ export const admin = {
         <div class="admRoomHead">
           <b>${esc(r.id)}</b>
           <span class="admPill">${esc(PHASE_LABEL[r.phase] || r.phase)}</span>
+          ${r.frozen ? '<span class="admPill warnPill">заморожена</span>' : ''}
           <span class="admDim">${esc(r.map || '')} · ${esc(r.difficulty)} · тик ${r.tick} · в сети ${r.connected}</span>
-          ${this.can('kick') ? `<button class="admClose Room" data-closeroom="${esc(r.id)}">закрыть комнату</button>` : ''}
+          <span class="admRoomBtns">
+            ${this.can('dev') ? `<button class="admMsg" data-msg="${esc(r.id)}">плашка</button>` : ''}
+            ${this.can('dev') ? `<button class="admGo" data-observe="${esc(r.id)}">войти наблюдателем</button>` : ''}
+            ${this.can('kick') ? `<button class="admCloseRoom" data-closeroom="${esc(r.id)}">закрыть</button>` : ''}
+          </span>
         </div>
         ${r.people.length ? `<div class="admPeople">${r.people.map(p =>
-          `<span class="admWho ${p.killer ? 'k' : ''} ${p.dead ? 'd' : ''} ${p.escaped ? 'e' : ''} ${p.online ? '' : 'off'}">
-            ${esc(p.nick)}${p.host ? ' ★' : ''}${p.killer ? ' ☠' : ''}
-            <i>${p.online ? '' : 'офлайн · '}${p.escaped ? 'ушёл' : p.dead ? 'взят' : p.team === 'killer' ? 'монстр' : p.hp === 0 ? 'лежит' : p.hp === 1 ? 'ранен' : 'цел'} · ${p.x}/${p.z}</i>
+          `<span class="admWho ${p.killer ? 'k' : ''} ${p.dead ? 'd' : ''} ${p.escaped ? 'e' : ''} ${p.online ? '' : 'off'} ${p.spectator ? 'sp' : ''}">
+            ${esc(p.nick)}${p.host ? ' ★' : ''}${p.killer ? ' ☠' : ''}${p.spectator ? ' ◈' : ''}
+            <i>${p.spectator ? 'невидим' : p.escaped ? 'ушёл' : p.dead ? 'взят' : p.team === 'killer' ? 'монстр' : p.hp === 0 ? 'лежит' : p.hp === 1 ? 'ранен' : 'цел'} · ${p.fps || 0} fps · ${p.rtt || 0} мс</i>
           </span>`).join('')}</div>` : '<div class="admDim">пусто</div>'}
       </div>`).join('') : '<div class="admEmpty">Комнат нет — они удаляются сами, когда пустеют.</div>';
     this.el.admRooms.querySelectorAll('[data-closeroom]').forEach(b => b.onclick = () => this.closeRoom(b.dataset.closeroom));
+    this.el.admRooms.querySelectorAll('[data-observe]').forEach(b => b.onclick = () => {
+      if (this.onObserve) this.onObserve(b.dataset.observe);
+    });
+    this.el.admRooms.querySelectorAll('[data-msg]').forEach(b => b.onclick = () => {
+      this.setTab('broadcast');
+      this.el.admBcRoom.value = b.dataset.msg;
+      this.paintBroadcast();
+      this.el.admBcText.focus();
+    });
 
     if (this.can('users') || this.me.root) {
       this.el.admNewPerms.innerHTML = this.permBoxes('new');
@@ -271,7 +378,7 @@ export const admin = {
 
     this.el.admModelsBtn.disabled = !this.can('models');
     this.el.admModelsNote.textContent = this.can('models')
-      ? 'Правка разрешена: трансформы, переназначение клипов, позы, вид от первого лица и точка переноски. Всё пишется в assets/overrides.json.'
+      ? 'Трансформы, гизмо в 3D, клипы, позы, вид от первого лица, якоря тела, портреты и ростер персонажей.'
       : 'Нужно право «Модели». Выдайте его во вкладке «Пользователи».';
 
     this.el.admLogList.innerHTML = d.log.length ? d.log.map(l =>
@@ -279,6 +386,8 @@ export const admin = {
         <span class="admLogText">${esc(l.text)}</span>
         <span class="admDim">${esc(l.by)} · ${ago(l.t)}</span></div>`).join('')
       : '<div class="admEmpty">Журнал пуст.</div>';
+
+    this.paintBroadcast();
   },
 
   async createUser() {
@@ -300,6 +409,7 @@ export const admin = {
     try {
       await this.api('/api/admin/users', { action: 'update', id, perms: this.readPerms('u' + id) });
       await this.refresh();
+      if (this.onAuth) this.onAuth();
       if (this.onToast) this.onToast('Права обновлены', 'good');
     } catch (e) { if (this.onToast) this.onToast(e.message); }
   },
@@ -345,7 +455,7 @@ export const admin = {
   },
 
   async kick(id) {
-    const reason = prompt('Причина отключения:', 'отключён админом');
+    const reason = prompt('Причина отключения:', 'отключён оператором');
     if (reason === null) return;
     try {
       await this.api('/api/admin/kick', { id, reason });
@@ -357,7 +467,7 @@ export const admin = {
   async closeRoom(id) {
     if (!confirm(`Закрыть комнату «${id}»? Все игроки вернутся ко входу.`)) return;
     try {
-      await this.api('/api/admin/rooms', { id, reason: 'комната закрыта админом' });
+      await this.api('/api/admin/rooms', { id, reason: 'комната закрыта оператором' });
       await this.refresh();
       if (this.onToast) this.onToast('Комната закрыта: ' + id, 'info');
     } catch (e) { if (this.onToast) this.onToast(e.message); }

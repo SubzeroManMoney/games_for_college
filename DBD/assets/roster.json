@@ -1,0 +1,58 @@
+{
+  "survivors": [
+    {
+      "id": "scout",
+      "name": "Дозорный",
+      "model": "survivor",
+      "desc": "Быстрые ноги, тихий шаг.",
+      "tint": "#4d6377"
+    },
+    {
+      "id": "medic",
+      "name": "Полевой врач",
+      "model": "survivor",
+      "desc": "Лечит себя и соседей быстрее.",
+      "tint": "#5e6b47"
+    },
+    {
+      "id": "smith",
+      "name": "Кузнец",
+      "model": "survivor",
+      "desc": "Крепкие руки — ремонт спорится.",
+      "tint": "#7a4e39"
+    },
+    {
+      "id": "seer",
+      "name": "Знахарка",
+      "model": "survivor",
+      "desc": "Чует беду раньше других.",
+      "tint": "#5c4f66"
+    }
+  ],
+  "killers": [
+    {
+      "id": "morok",
+      "name": "Морок",
+      "model": "monster_morok",
+      "desc": "Пелена гнёт пространство за собой.",
+      "tint": "",
+      "power": "veil"
+    },
+    {
+      "id": "kapkan",
+      "name": "Капканщик",
+      "model": "monster_kapkan",
+      "desc": "Капканы калечат и держат.",
+      "tint": "",
+      "power": "veil"
+    },
+    {
+      "id": "kolotun",
+      "name": "Колотун",
+      "model": "monster_kolotun",
+      "desc": "Налёт валит насмерть.",
+      "tint": "",
+      "power": "rush"
+    }
+  ]
+}

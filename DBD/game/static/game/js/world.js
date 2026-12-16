@@ -66,8 +66,7 @@ export const world = {
   frameMat: null, trimMat: null, mapGroup: null, hitboxes: null, _hbKey: '',
   exposure: 1.05, beamGain: 1, veilGain: 1, wire: false, fogBase: .05, moonBase: 2.2,
   rt: null, _anyVeil: false,
-  _v: new THREE.Vector3(), _v2: new THREE.Vector3(), _v3: new THREE.Vector3(),
-  _res: new THREE.Vector2(),
+  _v2: new THREE.Vector3(), _v3: new THREE.Vector3(), _res: new THREE.Vector2(),
 
   init(canvas) {
     this.scene = new THREE.Scene();
@@ -323,7 +322,6 @@ export const world = {
     }
   },
 
-  /** Вид от первого лица живёт той же анимацией, что и тело. */
   updateViewmodel(state, dt) {
     if (this.vmInst) {
       this.vmInst.play(state || 'idle', .12);
@@ -348,9 +346,8 @@ export const world = {
     }
   },
 
-  /** Отдача удара — короткий толчок вперёд, без наклона всего тела. */
   punchViewmodel(k, gain) {
-    const sw = Math.sin(clamp(k, 0, 1) * Math.PI);
+    const sw = Math.sin(Math.max(0, Math.min(1, k)) * Math.PI);
     if (this.vm) this.vm.position.z -= sw * .22 * (gain == null ? 1 : gain);
     if (this.claws.visible) {
       this.clawArms.forEach((a, i) => {
@@ -1127,12 +1124,12 @@ export const world = {
     for (const k of keys) if (!store[k]) store[k] = make(k);
   },
 
-  rig(team, slot, monster) {
-    const entity = team === 'killer' ? ('monster_' + (monster || 'morok')) : 'survivor';
+  rig(entity, team, slot, tint) {
     const s = assets.spawn(entity, { slot, state: 'idle', noCull: true });
     const grp = s.root;
+    if (tint) assets.tintRig(grp, tint);
     Object.assign(grp.userData, {
-      key: `${team}|${monster || ''}`, team, phase: Math.random() * 6,
+      key: `${team}|${entity}|${tint || ''}`, team, phase: Math.random() * 6,
       anim: s, custom: s.custom, height: s.height, entity,
       poseMode: 'stand', origMats: null,
     });

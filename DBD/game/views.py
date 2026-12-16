@@ -59,8 +59,27 @@ def asset_override(request):
         data, e = assets.save_override(body.get('entity'), body.get('data'))
     if e:
         return JsonResponse({'error': e}, status=400)
-    admin.log_event('models', f'Трансформ «{body.get("entity") or "все"}» изменён', prof['login'])
+    admin.log_event('models', f'Правки «{body.get("entity") or "все"}»', prof['login'])
     return JsonResponse({'ok': True, 'overrides': data})
+
+
+def roster_get(request):
+    return JsonResponse(assets.load_roster())
+
+
+@csrf_exempt
+def roster_put(request):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'нужен POST'}, status=405)
+    body = _body(request)
+    prof, err = admin.require(_token(request, body), 'models')
+    if err:
+        return JsonResponse({'error': err, 'auth': True}, status=403)
+    data, e = assets.save_roster(body.get('roster'))
+    if e:
+        return JsonResponse({'error': e}, status=400)
+    admin.log_event('models', 'Ростер обновлён', prof['login'])
+    return JsonResponse({'ok': True, 'roster': data})
 
 
 def asset_file(request, rel):
@@ -192,6 +211,17 @@ async def admin_rooms(request):
         return JsonResponse({'error': 'нужен POST'}, status=405)
     b = _body(request)
     out, err = await admin.close_room(_token(request, b), b.get('id'), b.get('reason'))
+    if err:
+        return JsonResponse({'error': err}, status=400)
+    return JsonResponse(out)
+
+
+@csrf_exempt
+async def admin_broadcast(request):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'нужен POST'}, status=405)
+    b = _body(request)
+    out, err = await admin.broadcast(_token(request, b), b.get('room'), b.get('text'), b.get('seconds'))
     if err:
         return JsonResponse({'error': err}, status=400)
     return JsonResponse(out)

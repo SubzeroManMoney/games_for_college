@@ -1,17 +1,5 @@
 # game/admin.py
-"""Панель управления МОРОКом.
-
-Учётные данные владельца лежат здесь открытым текстом — правьте под себя.
-Вход: Ctrl+Shift+A (или ?admin=1). Права выдаются пользователям из панели.
-
-  view   — видеть подключения, комнаты, журнал
-  models — править трансформы, позы и вид от первого лица
-  maps   — управлять файлами карт
-  users  — создавать пользователей и менять права
-  bans   — банить и разбанивать IP
-  kick   — отключать игроков и закрывать комнаты
-  dev    — песочница: noclip, god, телепорты, управление миром
-"""
+"""Панель управления МОРОКом. Вход: Ctrl+Alt+M или F9."""
 import asyncio
 import hashlib
 import hmac
@@ -25,10 +13,8 @@ from pathlib import Path
 
 from django.conf import settings
 
-# ── владелец сервера: поменяйте эти две строки ────────────────────────────────
 ADMIN_LOGIN = 'sabzirko'
 ADMIN_PASSWORD = 'QwErTyUiOp645725'
-# ──────────────────────────────────────────────────────────────────────────────
 
 SESSION_TTL = 12 * 3600
 DATA_DIR = Path(settings.BASE_DIR) / 'serverdata'
@@ -135,7 +121,7 @@ def conn_open(cid, ip, room, scope):
     ua = headers.get(b'user-agent', b'').decode('latin-1', 'replace')
     _connections[cid] = {'id': cid, 'ip': ip, 'room': room, 'nick': '', 'slot': None,
                          'ua': ua, 'host': _host_cache.get(ip, ''), 'device': {},
-                         'at': _now(), 'seen': _now(), 'msgs': 0}
+                         'fps': 0, 'rtt': 0, 'at': _now(), 'seen': _now(), 'msgs': 0}
     return _connections[cid]
 
 
@@ -150,6 +136,21 @@ def conn_touch(cid, **kw):
             c[k] = kw[k]
     if isinstance(kw.get('device'), dict):
         c['device'] = {k: str(v)[:120] for k, v in list(kw['device'].items())[:14]}
+
+
+def conn_stats(cid, fps, rtt):
+    c = _connections.get(cid)
+    if not c:
+        return
+    try:
+        c['fps'] = max(0, min(360, int(fps)))
+    except (TypeError, ValueError):
+        pass
+    try:
+        c['rtt'] = max(0, min(9999, int(rtt)))
+    except (TypeError, ValueError):
+        pass
+    c['seen'] = _now()
 
 
 def conn_close(cid):
@@ -235,16 +236,6 @@ def require(token, perm):
     if not (p['root'] or p['perms'].get(perm)):
         return None, f'Нет права «{PERM_LABEL.get(perm, perm)}»'
     return p, None
-
-
-def users_list(token):
-    p, err = require(token, 'view')
-    if err:
-        return None, err
-    data = _load()
-    return [dict(root_profile(), created=0, last=0)] + [
-        {'id': u['id'], 'login': u['login'], 'root': False, 'perms': u['perms'],
-         'created': u.get('created', 0), 'last': u.get('last', 0)} for u in data['users']], None
 
 
 def user_create(token, login_name, password, perms):
@@ -377,6 +368,18 @@ async def close_room(token, rid, reason):
     return {'ok': True}, None
 
 
+async def broadcast(token, rid, text, seconds):
+    p, err = require(token, 'dev')
+    if err:
+        return None, err
+    from .engine import engine
+    n = await engine.announce(rid or None, text, seconds)
+    if not n:
+        return None, 'нет комнат для показа'
+    log_event('rooms', f'Плашка в «{rid or "все"}»: {str(text)[:60]}', p['login'])
+    return {'ok': True, 'rooms': n}, None
+
+
 def rooms_view():
     from .engine import engine
     out = []
@@ -388,6 +391,8 @@ def rooms_view():
             'connected': sum(1 for a in r.actors.values() if a.chan),
             'people': [{'nick': a.nick, 'slot': a.slot, 'team': a.team,
                         'host': a.id == r.host, 'killer': a.id == r.killer,
+                        'spectator': a.spectator, 'hidden': a.hidden,
+                        'possess': bool(a.possess), 'fps': a.fps, 'rtt': a.rtt,
                         'hp': a.hp, 'dead': a.dead, 'escaped': a.escaped,
                         'online': bool(a.chan), 'x': round(a.x, 1), 'z': round(a.z, 1)}
                        for a in r.actors.values()],

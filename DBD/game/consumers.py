@@ -48,6 +48,12 @@ class GameConsumer(AsyncWebsocketConsumer):
         if kind == 'hello':
             admin.conn_touch(self.channel_name, device=msg.get('device'))
             return
+        if kind == 'stats':
+            fps, rtt = msg.get('fps'), msg.get('rtt')
+            admin.conn_stats(self.channel_name, fps, rtt)
+            if self.pid:
+                await engine.set_stats(self.room, self.pid, fps, rtt)
+            return
         if kind == 'join':
             nick = (msg.get('nick') or 'Странник').strip()[:18] or 'Странник'
             pid = str(uuid.uuid4())
@@ -57,6 +63,22 @@ class GameConsumer(AsyncWebsocketConsumer):
                 return
             self.pid = pid
             admin.conn_touch(self.channel_name, nick=nick, pid=pid)
+            await self.send(json.dumps({'type': 'joined', 'player_id': pid, 'snapshot': snap}))
+            return
+        if kind == 'observe':
+            prof, err = admin.require(msg.get('token'), 'dev')
+            if err:
+                await self.send(json.dumps({'type': 'join_error', 'error': err}))
+                return
+            nick = (msg.get('nick') or prof['login']).strip()[:18]
+            pid = str(uuid.uuid4())
+            snap, err2 = await engine.observe(self.room, pid, '◈ ' + nick, self.channel_name)
+            if err2:
+                await self.send(json.dumps({'type': 'join_error', 'error': err2}))
+                return
+            self.pid = pid
+            admin.conn_touch(self.channel_name, nick='◈ ' + nick, pid=pid)
+            admin.log_event('rooms', f'Наблюдатель в «{self.room}»', prof['login'])
             await self.send(json.dumps({'type': 'joined', 'player_id': pid, 'snapshot': snap}))
             return
         if kind == 'rejoin':
@@ -84,15 +106,27 @@ class GameConsumer(AsyncWebsocketConsumer):
             await engine.pick_killer(self.room, self.pid, msg.get('slot'))
         elif kind == 'pick_item':
             await engine.pick_item(self.room, self.pid, msg.get('item'))
+        elif kind == 'pick_survivor':
+            await engine.pick_survivor(self.room, self.pid, msg.get('id'))
         elif kind == 'pick_monster':
             await engine.pick_monster(self.room, self.pid, msg.get('monster'))
         elif kind == 'difficulty':
             await engine.set_difficulty(self.room, self.pid, msg.get('value'))
         elif kind == 'set_map':
             await engine.set_map(self.room, self.pid, msg.get('world'))
+        elif kind == 'possess':
+            prof, err = admin.require(msg.get('token'), 'dev')
+            if err:
+                await self.send(json.dumps({'type': 'dev_denied', 'error': err}))
+                return
+            out, err2 = await engine.possess(self.room, self.pid, msg.get('slot'))
+            if err2:
+                await self.send(json.dumps({'type': 'dev_denied', 'error': err2}))
+                return
+            admin.log_event('dev', f'Вселение в слот {out.get("slot")} в «{self.room}»', prof['login'])
+            await self.send(json.dumps({'type': 'possessed', 'slot': out.get('slot'), 'nick': out.get('nick')}))
         elif kind == 'dev':
-            token = msg.get('token')
-            prof, err = admin.require(token, 'dev')
+            prof, err = admin.require(msg.get('token'), 'dev')
             if err:
                 await self.send(json.dumps({'type': 'dev_denied', 'error': err}))
                 return
@@ -106,6 +140,9 @@ class GameConsumer(AsyncWebsocketConsumer):
         await self.send(json.dumps(event['data']))
 
     async def game_sound(self, event):
+        await self.send(json.dumps(event['data']))
+
+    async def game_announce(self, event):
         await self.send(json.dumps(event['data']))
 
     async def admin_kick(self, event):

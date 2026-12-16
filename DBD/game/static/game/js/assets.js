@@ -1,6 +1,6 @@
 // game/static/game/js/assets.js
-// Пайплайн моделей: заглушки, файлы, браузерные правки, переназначение клипов,
-// поправки поз, вид от первого лица и якоря тела (переноска / крюк / лежит).
+// Пайплайн моделей: заглушки, файлы, браузерные правки, клипы, позы,
+// вид от первого лица, якоря тела, портрет, витрина и ростер персонажей.
 const THREE = window.THREE;
 
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/';
@@ -17,19 +17,54 @@ export const DEFAULT_HEIGHT = {
   fence: 1, wall: 4, ground: 1, trap: .3, lantern_post: 2.5, shrine: 2.2,
   cart: 1.1, stump: .8, reed_clump: 1.3, barrel: 1, crate: .85, bones: .3,
 };
-export const GAME_STATES = ['idle', 'walk', 'run', 'crouch', 'crawl', 'attack', 'lunge',
-  'hit', 'down', 'death', 'vault', 'interact', 'repair', 'heal', 'carry', 'carried',
-  'hooked', 'stun', 'power', 'working', 'done', 'open'];
+export const GAME_STATES = ['idle', 'idle_menu', 'bow', 'walk', 'run', 'crouch', 'crawl',
+  'veil_idle', 'veil_walk', 'veil_run', 'veil_enter', 'veil_exit',
+  'attack', 'attack_in', 'attack_miss', 'attack_wipe', 'lunge', 'power',
+  'power_charge', 'power_entry', 'power_exit', 'hit', 'stun', 'down', 'getup',
+  'death', 'mori', 'land', 'vault', 'interact', 'repair', 'heal', 'pickup', 'drop',
+  'grab', 'carry', 'carry_idle', 'carry_walk', 'carry_walk_bk', 'carry_walk_l',
+  'carry_walk_r', 'carry_attack', 'carried', 'hooked', 'break', 'break_wall',
+  'damage_gen', 'close_hatch', 'kick_prop', 'locker_grab', 'working', 'done', 'open'];
+
 const FALLBACK_CHAIN = {
+  idle_menu: ['idle'], bow: ['idle'],
   run: ['walk', 'idle'], walk: ['idle'], crouch: ['walk', 'idle'],
-  crawl: ['down', 'idle'], attack: ['power', 'idle'], lunge: ['attack', 'power', 'idle'],
-  hit: ['idle'], down: ['crawl', 'idle'], death: ['down', 'crawl', 'idle'],
+  crawl: ['down', 'idle'], getup: ['down', 'idle'], land: ['idle'],
+  veil_idle: ['idle'], veil_walk: ['walk', 'idle'], veil_run: ['run', 'walk', 'idle'],
+  veil_enter: ['power_charge', 'power', 'idle'], veil_exit: ['power_exit', 'power', 'idle'],
+  attack_in: ['attack', 'power', 'idle'],
+  attack_miss: ['attack', 'idle'],
+  attack_wipe: ['attack', 'idle'],
+  attack: ['attack_in', 'power', 'idle'],
+  lunge: ['attack', 'power', 'idle'],
+  mori: ['attack', 'idle'],
+  power_charge: ['power', 'idle'], power_entry: ['power', 'idle'], power_exit: ['power', 'idle'],
+  power: ['attack', 'idle'],
+  hit: ['idle'], stun: ['hit', 'idle'], down: ['crawl', 'idle'],
+  death: ['down', 'crawl', 'idle'],
   vault: ['run', 'idle'], interact: ['repair', 'idle'], repair: ['interact', 'idle'],
-  heal: ['repair', 'idle'], carry: ['walk', 'idle'], carried: ['struggle', 'idle'],
-  struggle: ['carried', 'idle'], hooked: ['idle'], stun: ['hit', 'idle'],
-  power: ['attack', 'idle'], working: ['idle'], done: ['idle'], open: ['idle'],
+  heal: ['repair', 'idle'], pickup: ['grab', 'interact', 'idle'],
+  drop: ['interact', 'idle'], grab: ['interact', 'idle'],
+  locker_grab: ['grab', 'interact', 'idle'],
+  carry_idle: ['carry', 'idle'],
+  carry_walk: ['carry', 'walk', 'idle'],
+  carry_walk_bk: ['carry_walk', 'carry', 'walk', 'idle'],
+  carry_walk_l: ['carry_walk', 'carry', 'walk', 'idle'],
+  carry_walk_r: ['carry_walk', 'carry', 'walk', 'idle'],
+  carry_attack: ['carry', 'attack', 'idle'],
+  carry: ['carry_walk', 'walk', 'idle'],
+  carried: ['struggle', 'idle'], struggle: ['carried', 'idle'],
+  hooked: ['idle'],
+  break: ['interact', 'idle'], break_wall: ['break', 'interact', 'idle'],
+  damage_gen: ['interact', 'idle'], close_hatch: ['interact', 'idle'],
+  kick_prop: ['interact', 'idle'],
+  working: ['idle'], done: ['idle'], open: ['idle'],
 };
-const ONESHOT = new Set(['attack', 'lunge', 'hit', 'down', 'death', 'vault', 'interact', 'power', 'stun', 'open']);
+const ONESHOT = new Set(['attack', 'attack_in', 'attack_miss', 'attack_wipe', 'lunge',
+  'hit', 'down', 'death', 'mori', 'vault', 'interact', 'power', 'stun', 'open',
+  'pickup', 'drop', 'grab', 'locker_grab', 'break', 'break_wall', 'damage_gen',
+  'close_hatch', 'kick_prop', 'carry_attack', 'land', 'getup', 'bow',
+  'veil_enter', 'veil_exit', 'power_charge', 'power_entry', 'power_exit']);
 const POSE_STATES = new Set(['down', 'crawl', 'hooked', 'carried', 'death']);
 
 export const BLANK_POSE = () => ({ ox: 0, oy: 0, oz: 0, pitch: 0, yaw: 0, roll: 0, scale: 1 });
@@ -41,10 +76,21 @@ export const AUTO_FP = (h = 2.4) => ({
   x: 0, y: -(h * .86), z: .22, pitch: 0, yaw: 0, roll: 0,
   scale: 1, spread: 1, bob: 1, sway: 1, punch: 1,
 });
+export const BLANK_PORTRAIT = () => ({
+  yaw: 14, pitch: 4, dist: 2.5, fov: 30, aim: .62, frame: 0,
+  scale: 1, ox: 0, oy: 0, oz: 0, key: 1, rim: 1, bg: 'forest', clip: '',
+  keyColor: '#ffe0b4', rimColor: '#c4453f',
+});
+export const BLANK_STAGE = () => ({
+  yaw: 17, pitch: 5, dist: 3.1, fov: 34, aim: .56,
+  ox: 0, oy: 0, oz: 0, scale: 1, speed: 1, key: 1, rim: 1, spin: 0, clip: '',
+  keyColor: '#ffdcae', rimColor: '#c4453f',
+});
 export const BLANK_OVERRIDE = () => ({
   yaw: 0, pitch: 0, roll: 0, scale: 1, ox: 0, oy: 0, oz: 0,
   ground: true, shadow: true, tint: '',
-  clips: {}, poses: {}, fp: null, carry: null, hook: null, lie: null,
+  clips: {}, poses: {}, fp: null, portrait: null, stage: null,
+  carry: null, hook: null, lie: null,
 });
 
 const deg = d => d * Math.PI / 180;
@@ -60,14 +106,11 @@ function loadScript(src) {
   });
 }
 
-/** Единая математика якорей для игры и для превью ателье. */
 export function anchorPlacement(kind, baseYaw, a, hangY = 2.74, lieY = .34) {
   const s = Math.sin(baseYaw), c = Math.cos(baseYaw);
   if (kind === 'carry') {
-    return {
-      x: a.ox * c + a.oz * s, y: a.oy, z: -a.ox * s + a.oz * c,
-      rx: deg(a.pitch), ry: baseYaw + Math.PI + deg(a.yaw), rz: deg(a.roll),
-    };
+    return { x: a.ox * c + a.oz * s, y: a.oy, z: -a.ox * s + a.oz * c,
+      rx: deg(a.pitch), ry: baseYaw + Math.PI + deg(a.yaw), rz: deg(a.roll) };
   }
   if (kind === 'hook') {
     return { x: a.ox, y: hangY + a.oy, z: a.oz,
@@ -85,9 +128,41 @@ export const assets = {
   registerFallback(entity, factory) { this.fallbacks.set(entity, factory); },
   setAdminToken(t) { this.adminToken = t || null; },
 
+  states() { return (this.manifest && this.manifest.states) || GAME_STATES; },
+  stateGroups() {
+    const g = this.manifest && this.manifest.state_groups;
+    return g && g.length ? g : [['Все состояния', this.states()]];
+  },
+  roster() {
+    return (this.manifest && this.manifest.roster) || {
+      survivors: [{ id: 'scout', name: 'Дозорный', model: 'survivor', tint: '#4d6377', desc: '' }],
+      killers: [{ id: 'morok', name: 'Морок', model: 'monster_morok', power: 'veil', desc: '' }],
+    };
+  },
+  survivor(id) { const r = this.roster(); return r.survivors.find(s => s.id === id) || r.survivors[0]; },
+  killer(id) { const r = this.roster(); return r.killers.find(k => k.id === id) || r.killers[0]; },
+  entityForSurvivor(id) { const s = this.survivor(id); return (s && s.model) || 'survivor'; },
+  entityForKiller(id) { const k = this.killer(id); return (k && k.model) || 'monster_morok'; },
+
+  async saveRoster(roster) {
+    if (!this.adminToken) throw new Error('нужен вход в панель');
+    const r = await fetch('/api/roster/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Morok-Admin': this.adminToken },
+      body: JSON.stringify({ roster }),
+    });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    if (this.manifest) this.manifest.roster = j.roster;
+    this.revision++;
+    return j.roster;
+  },
+
   list() {
     const set = new Set(this.fallbacks.keys());
     if (this.manifest) for (const [k, v] of Object.entries(this.manifest.entities || {})) if (v.model) set.add(k);
+    for (const c of this.roster().survivors) if (c.model) set.add(c.model);
+    for (const c of this.roster().killers) if (c.model) set.add(c.model);
     set.delete('ground'); set.delete('wall');
     return [...set].sort();
   },
@@ -103,6 +178,8 @@ export const assets = {
       clips: Object.assign({}, r.clips || {}),
       poses: Object.assign({}, r.poses || {}),
       fp: r.fp ? Object.assign({}, r.fp) : null,
+      portrait: r.portrait ? Object.assign({}, r.portrait) : null,
+      stage: r.stage ? Object.assign({}, r.stage) : null,
       carry: Object.assign(BLANK_ANCHOR('carry'), r.carry || {}),
       hook: Object.assign(BLANK_ANCHOR('hook'), r.hook || {}),
       lie: Object.assign(BLANK_ANCHOR('lie'), r.lie || {}),
@@ -116,6 +193,8 @@ export const assets = {
   },
 
   fp(entity) { return Object.assign(AUTO_FP(this.height(entity)), this.raw(entity).fp || {}); },
+  portrait(entity) { return Object.assign(BLANK_PORTRAIT(), this.raw(entity).portrait || {}); },
+  stage(entity) { return Object.assign(BLANK_STAGE(), this.raw(entity).stage || {}); },
   anchor(entity, kind) { return Object.assign(BLANK_ANCHOR(kind), this.raw(entity)[kind] || {}); },
   carry(entity) { return this.anchor(entity, 'carry'); },
   pose(entity, state) {
@@ -125,7 +204,7 @@ export const assets = {
   clipNames(entity) {
     const proto = this.protos[entity];
     if (!proto) return [];
-    return [...proto.clips.keys()].filter(k => k.startsWith('name:')).map(k => k.slice(5));
+    return [...proto.clips.keys()].filter(k => k.startsWith('name:')).map(k => k.slice(5)).sort();
   },
 
   setOverride(entity, o) {
@@ -138,14 +217,21 @@ export const assets = {
     if (o.clips && Object.keys(o.clips).length) out.clips = Object.assign({}, o.clips);
     const poses = {};
     for (const k of Object.keys(o.poses || {})) {
-      const p = o.poses[k];
-      const b = BLANK_POSE();
+      const p = o.poses[k], b = BLANK_POSE();
       if (p && !Object.keys(b).every(x => Math.abs((p[x] || 0) - b[x]) < 1e-6)) poses[k] = p;
     }
     if (Object.keys(poses).length) out.poses = poses;
     if (o.fp) {
       const auto = AUTO_FP(this.height(entity));
       if (!Object.keys(auto).every(k => Math.abs((o.fp[k] || 0) - auto[k]) < 1e-4)) out.fp = Object.assign({}, o.fp);
+    }
+    if (o.portrait) {
+      const b = BLANK_PORTRAIT();
+      if (!Object.keys(b).every(k => String(o.portrait[k]) === String(b[k]))) out.portrait = Object.assign({}, o.portrait);
+    }
+    if (o.stage) {
+      const b = BLANK_STAGE();
+      if (!Object.keys(b).every(k => String(o.stage[k]) === String(b[k]))) out.stage = Object.assign({}, o.stage);
     }
     for (const kind of ['carry', 'hook', 'lie']) {
       if (!o[kind]) continue;
@@ -154,7 +240,8 @@ export const assets = {
     }
     const plain = (out.yaw === 0 && out.pitch === 0 && out.roll === 0 && out.scale === 1
       && out.ox === 0 && out.oy === 0 && out.oz === 0 && out.ground && out.shadow && !out.tint
-      && !out.clips && !out.poses && !out.fp && !out.carry && !out.hook && !out.lie);
+      && !out.clips && !out.poses && !out.fp && !out.portrait && !out.stage
+      && !out.carry && !out.hook && !out.lie);
     if (plain) delete this.overrides[entity];
     else this.overrides[entity] = out;
     this.revision++;
@@ -251,16 +338,18 @@ export const assets = {
   _collectClips(entity, main, extra) {
     const clips = new Map();
     const cfg = (this.manifest.entities[entity] || {}).config || {};
+    const aliases = (this.manifest && this.manifest.aliases) || {};
     const push = (name, clip) => {
       if (!clip) return;
-      const low = String(name).toLowerCase();
-      let state = null;
-      const aliases = this.manifest.aliases || {};
+      let low = String(name).toLowerCase().replace(/[-\s|]/g, '_');
+      if (low.startsWith('demo_')) low = low.slice(5);
+      let best = null;
       for (const st in aliases) {
-        if (state) break;
-        for (const k of aliases[st]) if (low.includes(k)) { state = st; break; }
+        for (const k of aliases[st]) {
+          if (low.includes(k) && (!best || k.length > best.len)) best = { st, len: k.length };
+        }
       }
-      if (state && !clips.has(state)) clips.set(state, clip);
+      if (best && !clips.has(best.st)) clips.set(best.st, clip);
       clips.set('name:' + name, clip);
     };
     if (main && main.animations) main.animations.forEach(c => push(c.name, c));
@@ -435,6 +524,15 @@ export const assets = {
     u.raw.scale.copy(u.rest.s).multiplyScalar(p.scale);
   },
 
+  tintRig(wrap, hex) {
+    if (!hex) return;
+    const c = new THREE.Color(hex);
+    for (const rec of (wrap.userData.mats || [])) {
+      rec.color.multiply(c);
+      if (rec.mat && rec.mat.color) { rec.mat.color.copy(rec.color); rec.mat.needsUpdate = true; }
+    }
+  },
+
   spawn(entity, opts) {
     const o = opts || {};
     const proto = this.protos[entity];
@@ -453,8 +551,6 @@ export const assets = {
     raw.traverse(n => {
       if (!n.isMesh) return;
       if (n.material) n.material = Array.isArray(n.material) ? n.material.map(m => m.clone()) : n.material.clone();
-      // Скелетная анимация выходит за границы bind-позы — иначе части тела
-      // исчезают при определённых углах камеры.
       if (o.noCull || n.isSkinnedMesh || (n.geometry && n.geometry.morphAttributes
         && Object.keys(n.geometry.morphAttributes).length)) n.frustumCulled = false;
     });
@@ -484,7 +580,8 @@ export const assets = {
       for (const [k, c] of clips) if (k.startsWith('name:')) byName.set(k.slice(5), c);
       const actions = new Map();
       const sources = new Map();
-      for (const state of GAME_STATES) {
+      const namedActions = new Map();
+      for (const state of this.states()) {
         let clip = null, src = '';
         const forced = ov.clips[state];
         if (forced && byName.has(forced)) { clip = byName.get(forced); src = forced; }
@@ -504,10 +601,13 @@ export const assets = {
         for (const alt of (FALLBACK_CHAIN[state] || [])) if (actions.has(alt)) return alt;
         return actions.has('idle') ? 'idle' : (actions.keys().next().value || null);
       };
-      const start = (key, fade) => {
-        const next = actions.get(key);
+      const stopAll = () => {
+        for (const a of actions.values()) { a.stop(); a.enabled = false; a.setEffectiveWeight(0); }
+        for (const a of namedActions.values()) { a.stop(); a.enabled = false; a.setEffectiveWeight(0); }
+      };
+      const start = (next, label, fade) => {
         if (!next) return;
-        next.timeScale = ((cfg.speed && cfg.speed[requested]) || 1) * globalSpeed;
+        next.timeScale = globalSpeed;
         if (forceLoop != null) {
           next.loop = forceLoop ? THREE.LoopRepeat : THREE.LoopOnce;
           next.clampWhenFinished = !forceLoop;
@@ -516,39 +616,54 @@ export const assets = {
         next.setEffectiveWeight(1); next.setEffectiveTimeScale(next.timeScale);
         if (current && current !== next && fade) next.crossFadeFrom(current, fade, false);
         next.play();
-        current = next; currentName = key;
+        current = next; currentName = label;
       };
       const play = (state, fade) => {
         if (!state) return;
-        requested = state;
         const key = resolve(state);
         if (!key) return;
+        requested = state;
         if (key === currentName) {
-          if (current && !current.isRunning() && !ONESHOT.has(requested)) start(key, fade);
+          if (current && !current.isRunning() && ONESHOT.has(state)) start(actions.get(key), key, 0);
           return;
         }
-        start(key, fade == null ? .16 : fade);
+        start(actions.get(key), key, fade == null ? .14 : fade);
       };
-      const solo = (state) => {
+      const solo = state => {
         requested = state;
         const key = resolve(state);
         if (!key) return;
-        for (const a of actions.values()) { a.stop(); a.enabled = false; a.setEffectiveWeight(0); }
+        stopAll();
         current = null; currentName = '';
-        start(key, 0);
+        start(actions.get(key), key, 0);
+      };
+      const soloName = name => {
+        const clip = byName.get(name);
+        if (!clip) return false;
+        let act = namedActions.get(name);
+        if (!act) { act = mixer.clipAction(clip); namedActions.set(name, act); }
+        stopAll();
+        current = null; currentName = '';
+        requested = name;
+        act.loop = THREE.LoopRepeat; act.clampWhenFinished = false;
+        start(act, name, 0);
+        return true;
       };
       mixer.addEventListener('finished', () => {
         if (!autoIdle || forceLoop === true) return;
         const idle = resolve('idle');
-        if (idle) { requested = 'idle'; start(idle, .14); }
+        if (idle) { requested = 'idle'; start(actions.get(idle), idle, .14); }
       });
       if (actions.size) solo(o.state || 'idle');
       return {
-        root: wrap, custom: true, empty: meshCount === 0, play, solo,
+        root: wrap, custom: true, empty: meshCount === 0, play, solo, soloName,
         force: s => solo(s),
         has: s => actions.has(s), hasPose: s => actions.has(s) && POSE_STATES.has(s),
+        hasClip: n => byName.has(n),
         update: dt => mixer.update(dt), states: [...actions.keys()],
+        clips: [...byName.keys()],
         source: s => sources.get(s) || '',
+        resolved: s => resolve(s) || '',
         height: wrap.userData.height, get current() { return requested; },
         setAutoIdle(v) { autoIdle = !!v; },
         info() {
@@ -566,8 +681,8 @@ export const assets = {
           mixer.update(0);
         },
         setSpeed(v) {
-          globalSpeed = clamp(v, .05, 4);
-          if (current) current.timeScale = ((cfg.speed && cfg.speed[requested]) || 1) * globalSpeed;
+          globalSpeed = clamp(v, 0, 4);
+          if (current) current.timeScale = globalSpeed;
         },
         setPaused(v) { if (current) current.paused = !!v; },
         setLoop(v) {
@@ -582,15 +697,17 @@ export const assets = {
     }
     return {
       root: wrap, custom: false, empty: meshCount === 0,
-      play: () => {}, solo: () => {}, force: () => {}, has: () => false, hasPose: () => false,
-      update: () => {}, states: [], source: () => '', height: wrap.userData.height, current: '',
+      play: () => {}, solo: () => {}, soloName: () => false, force: () => {},
+      has: () => false, hasPose: () => false, hasClip: () => false,
+      update: () => {}, states: [], clips: [], source: () => '', resolved: () => '',
+      height: wrap.userData.height, current: '',
       setAutoIdle: () => {}, info: () => null, seek: () => {}, setSpeed: () => {},
       setPaused: () => {}, setLoop: () => {},
     };
   },
 
   report() {
-    const known = this.manifest ? [...new Set([...this.manifest.known, ...this.list()])] : this.list();
+    const known = [...new Set([...(this.manifest ? this.manifest.known : []), ...this.list()])];
     return known.map(e => {
       const r = this.status[e] || { entity: e };
       const info = this.manifest && this.manifest.entities[e];

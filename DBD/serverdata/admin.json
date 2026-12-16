@@ -151,6 +151,666 @@
       "kind": "dev",
       "text": "prep_skip в «boloto12»",
       "by": "sabzirko"
+    },
+    {
+      "t": 1797407146.2964952,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797407238.7391136,
+      "kind": "dev",
+      "text": "prep_skip в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797407353.2578268,
+      "kind": "rooms",
+      "text": "Закрыта комната «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797407368.6371408,
+      "kind": "dev",
+      "text": "prep_skip в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797407379.380273,
+      "kind": "kick",
+      "text": "Отключён НеСабз (192.168.0.17)",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797407502.5445387,
+      "kind": "rooms",
+      "text": "Закрыта комната «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797411772.7331855,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797411965.063301,
+      "kind": "models",
+      "text": "Трансформ «monster_morok» изменён",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797412072.6478958,
+      "kind": "rooms",
+      "text": "Наблюдатель в «boloto1»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797412234.0414264,
+      "kind": "dev",
+      "text": "reveal в «boloto1»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797412298.167418,
+      "kind": "dev",
+      "text": "hook_all в «boloto1»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797412342.6896567,
+      "kind": "kick",
+      "text": "Отключён НеСабз3 (192.168.0.17)",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797412364.4015481,
+      "kind": "rooms",
+      "text": "Закрыта комната «boloto1»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797412367.9115303,
+      "kind": "rooms",
+      "text": "Закрыта комната «boloto2»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797412538.2043235,
+      "kind": "rooms",
+      "text": "Наблюдатель в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797413480.6223507,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797413774.6430817,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797413862.9598708,
+      "kind": "rooms",
+      "text": "Наблюдатель в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797413938.0124192,
+      "kind": "dev",
+      "text": "blind_killer в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414003.003284,
+      "kind": "dev",
+      "text": "freeze в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414010.1057355,
+      "kind": "dev",
+      "text": "freeze в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414131.9734225,
+      "kind": "models",
+      "text": "Правки «survivor»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414150.7537642,
+      "kind": "dev",
+      "text": "unhook_all в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414155.424873,
+      "kind": "dev",
+      "text": "revive_all в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414183.823332,
+      "kind": "models",
+      "text": "Правки «survivor»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414198.9603384,
+      "kind": "models",
+      "text": "Правки «survivor»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414199.6781068,
+      "kind": "models",
+      "text": "Правки «survivor»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414199.8121092,
+      "kind": "models",
+      "text": "Правки «survivor»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414199.9373899,
+      "kind": "models",
+      "text": "Правки «survivor»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414253.0802443,
+      "kind": "dev",
+      "text": "hook_all в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414254.650269,
+      "kind": "dev",
+      "text": "unhook_all в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414256.284123,
+      "kind": "dev",
+      "text": "revive_all в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414259.1975513,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414259.7583218,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414259.9191465,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414260.061707,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414260.190274,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414260.3396924,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414260.47868,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414260.6072583,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414260.7283149,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414260.8766918,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797414260.9901302,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797415087.470159,
+      "kind": "models",
+      "text": "Правки «monster_morok»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797415234.5930765,
+      "kind": "models",
+      "text": "Правки «monster_morok»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416080.9452221,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416137.544836,
+      "kind": "models",
+      "text": "Ростер обновлён",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416147.9580934,
+      "kind": "rooms",
+      "text": "Наблюдатель в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416531.5721865,
+      "kind": "models",
+      "text": "Правки «monster_morok»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416589.7842166,
+      "kind": "models",
+      "text": "Правки «monster_morok»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416636.8563836,
+      "kind": "dev",
+      "text": "skill в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416640.2908275,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416640.6397238,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416640.7896745,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416640.9236562,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416641.0735652,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416641.2201223,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416644.8535452,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416645.153652,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416645.3308592,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416645.4644296,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416645.5981507,
+      "kind": "dev",
+      "text": "tp_player в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416830.9962778,
+      "kind": "rooms",
+      "text": "Закрыта комната «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797416837.539104,
+      "kind": "rooms",
+      "text": "Наблюдатель в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797417110.0176063,
+      "kind": "rooms",
+      "text": "Закрыта комната «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797417114.0692253,
+      "kind": "rooms",
+      "text": "Наблюдатель в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797417312.310176,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797417321.879819,
+      "kind": "rooms",
+      "text": "Наблюдатель в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797417683.2194958,
+      "kind": "models",
+      "text": "Правки «monster_morok»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797417798.8612537,
+      "kind": "models",
+      "text": "Правки «monster_morok»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797418886.0802767,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797418918.278229,
+      "kind": "rooms",
+      "text": "Плашка в «boloto»: Вы чё делаете придурки",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797418968.5487585,
+      "kind": "rooms",
+      "text": "Плашка в «boloto»: Испытание начинается. Приготовьтесь.",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797419245.3793936,
+      "kind": "rooms",
+      "text": "Плашка в «все»: Я ебал",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422180.1295078,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422187.598336,
+      "kind": "rooms",
+      "text": "Плашка в «boloto»: приве",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422198.079035,
+      "kind": "rooms",
+      "text": "Плашка в «boloto»: э, долбоёбы, вы чё делаете",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422248.0928736,
+      "kind": "rooms",
+      "text": "Плашка в «boloto»: хуй",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422260.7144759,
+      "kind": "rooms",
+      "text": "Плашка в «boloto»: щас сервак перезагружу, соре",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422267.670809,
+      "kind": "rooms",
+      "text": "Плашка в «все»: вфвфв",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422367.8921094,
+      "kind": "rooms",
+      "text": "Плашка в «все»: хуй",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422482.7885778,
+      "kind": "models",
+      "text": "Правки «monster_morok»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422505.4945178,
+      "kind": "rooms",
+      "text": "Закрыта комната «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422547.341088,
+      "kind": "models",
+      "text": "Правки «monster_morok»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422676.6250353,
+      "kind": "rooms",
+      "text": "Наблюдатель в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.2273726,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.245706,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.2590706,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.2684155,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.275307,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.2808955,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.2926323,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.2994096,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.3052247,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.3129773,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.3233354,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.3289697,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.3352091,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.340917,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.3471243,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.3545783,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.3608098,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.3670065,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797422765.3788989,
+      "kind": "dev",
+      "text": "world_speed в «boloto»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797423008.4138515,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797423057.4996696,
+      "kind": "models",
+      "text": "Правки «monster_morok»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797423173.2263668,
+      "kind": "models",
+      "text": "Правки «survivor»",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797423197.0871565,
+      "kind": "rooms",
+      "text": "Плашка в «все»: левочко идёт тихо нахуй",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797423356.985554,
+      "kind": "auth",
+      "text": "Вход «sabzirko» с 192.168.0.17",
+      "by": "sabzirko"
+    },
+    {
+      "t": 1797423399.368327,
+      "kind": "models",
+      "text": "Правки «monster_morok»",
+      "by": "sabzirko"
     }
   ]
 }
